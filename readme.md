@@ -8,6 +8,10 @@ An ultra-modern, high-performance 3D Spatial Knowledge Graph & Interactive Markd
 
 ---
 
+
+<img width="1451" height="897" alt="image" src="https://github.com/user-attachments/assets/f1d31a2e-7c5e-422b-889a-b70c0875999a" />
+
+
 ## Key Features
 
 ### 3D Spatial Visualization & High Performance Engine
