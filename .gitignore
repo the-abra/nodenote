@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build Output
+dist/
+
+# Logs & Environment
+*.log
+.env
+.env.local
+.DS_Store
+
+# IDE Scratch & Cache
+.vscode/
+.idea/
+*.swp
