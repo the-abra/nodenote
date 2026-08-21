@@ -1,16 +1,18 @@
 # 3D Mind Universe & Markdown Space
 
-An ultra-modern, high-performance 3D Spatial Knowledge Graph & Interactive Markdown Note-Taking Workspace built with **Three.js WebGL**, **CSS3DRenderer**, and **Vanilla JS**.
+3D Spatial Knowledge Graph & Interactive Markdown Note-Taking Workspace built with **Three.js WebGL**, **CSS3DRenderer**, and **Vanilla JS**.
+
+![https://the-abra.github.io/nodenote/](https://the-abra.github.io/nodenote/)
 
 ![3D Mind Universe](https://img.shields.io/badge/Three.js-WebGL%20%2B%20CSS3D-blueviolet?style=for-the-badge&logo=three.js)
 ![Vite](https://img.shields.io/badge/Vite-6.4.3-646CFF?style=for-the-badge&logo=vite)
 ![License](https://img.shields.io/badge/License-MIT-success?style=for-the-badge)
 
+
 ---
 
 
-<img width="1451" height="897" alt="image" src="https://github.com/user-attachments/assets/f1d31a2e-7c5e-422b-889a-b70c0875999a" />
-
+<img width="1920" height="914" alt="image" src="https://github.com/user-attachments/assets/445b1304-fbf9-4b5e-8e9c-ce664e9e6d82" />
 
 ## Key Features
 
