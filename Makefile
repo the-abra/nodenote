@@ -30,12 +30,28 @@ build: ## Build for production and sync to docs/ for GitHub Pages
 	@echo "$(CYAN)Building production assets via Vite...$(RESET)"
 	@cd UI && pnpm run build
 	@echo "$(YELLOW)Syncing build to docs folder for GitHub Pages...$(RESET)"
+	@mkdir -p docs
 	@rm -rf docs/*
-	@cp -r dist/* docs/
+	@cp -r UI/dist/* docs/
 	@echo "$(GREEN)Build complete! Project is fully ready for GitHub upload.$(RESET)"
+
 
 clean: ## Clean the build artifacts (dist and docs)
 	@echo "$(YELLOW)Cleaning build artifacts...$(RESET)"
-	@rm -rf dist/*
+	@rm -rf UI/dist/*
 	@rm -rf docs/*
 	@echo "$(GREEN)Clean complete.$(RESET)"
+
+
+##@ Docker
+docker-build: ## Build the Docker image
+	@echo "$(CYAN)Building Docker image (node_modules located in /node_modules)...$(RESET)"
+	@docker build -t nodenote:latest .
+
+docker-dev: ## Run development container with live volume mount (-v)
+	@echo "$(GREEN)Starting Docker live development container on http://localhost:3000...$(RESET)"
+	@docker run --rm -it -p 3000:3000 -v $(CURDIR)/UI:/app --name nodenote-dev nodenote:latest
+
+docker-test: ## Run production build test inside Docker container
+	@echo "$(CYAN)Testing production build inside Docker...$(RESET)"
+	@docker run --rm -v $(CURDIR)/UI:/app nodenote:latest npm run build

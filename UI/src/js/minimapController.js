@@ -1,3 +1,11 @@
+const NODE_COLOR_HEX = {
+  default: '#ffffff',
+  blue: '#64d2ff',
+  green: '#30d158',
+  red: '#ff453a',
+  purple: '#bf5af2'
+};
+
 export class MinimapController {
   constructor(nodeManager, sceneManager, markdownModal) {
     this.nodeManager = nodeManager;
@@ -6,6 +14,7 @@ export class MinimapController {
 
     this.canvasEl = document.getElementById('minimap-canvas');
     this.ctx = this.canvasEl ? this.canvasEl.getContext('2d') : null;
+    this.hoverNode = null;
 
     if (this.canvasEl) {
       this.canvasEl.width = 140;
@@ -31,12 +40,42 @@ export class MinimapController {
         new THREE.Vector3(spaceX, 0, spaceZ)
       );
     });
+
+    this.canvasEl?.addEventListener('mousemove', (e) => {
+      const rect = this.canvasEl.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const cx = this.canvasEl.width / 2;
+      const cy = this.canvasEl.height / 2;
+
+      let found = null;
+      this.nodeManager.nodes.forEach(node => {
+        const nx = cx + (node.position.x / 10);
+        const nz = cy + (node.position.z / 10);
+        const dist = Math.hypot(mouseX - nx, mouseY - nz);
+        if (dist < 6) {
+          found = node;
+        }
+      });
+      this.hoverNode = found;
+      this.canvasEl.style.cursor = found ? 'pointer' : 'crosshair';
+    });
+
+    this.canvasEl?.addEventListener('mouseleave', () => {
+      this.hoverNode = null;
+    });
   }
 
   initLoop() {
-    const updateTick = () => {
+    let lastTime = 0;
+    const interval = 1000 / 20; // 20 FPS throttle for radar
+
+    const updateTick = (now) => {
       requestAnimationFrame(updateTick);
-      this.renderRadar();
+      if (now - lastTime >= interval) {
+        lastTime = now;
+        this.renderRadar();
+      }
     };
     requestAnimationFrame(updateTick);
   }
@@ -81,24 +120,30 @@ export class MinimapController {
     this.ctx.arc(Math.max(10, Math.min(w - 10, camX)), Math.max(10, Math.min(h - 10, camZ)), 3, 0, Math.PI * 2);
     this.ctx.fill();
 
-    // Render Nodes as dots
-    const statusColors = {
-      todo: '#8e8e93',
-      in_progress: '#ff9f0a',
-      done: '#34c759',
-      urgent: '#ff453a'
-    };
-
+    // Render Nodes as dots with their customized category glow colors
     this.nodeManager.nodes.forEach(node => {
       const nx = cx + (node.position.x / 10);
       const nz = cy + (node.position.z / 10);
 
-      const color = statusColors[node.status] || '#ffffff';
+      const color = NODE_COLOR_HEX[node.color || 'default'] || '#ffffff';
       this.ctx.fillStyle = color;
 
       this.ctx.beginPath();
-      this.ctx.arc(Math.max(6, Math.min(w - 6, nx)), Math.max(6, Math.min(h - 6, nz)), 2.5, 0, Math.PI * 2);
+      this.ctx.arc(Math.max(6, Math.min(w - 6, nx)), Math.max(6, Math.min(h - 6, nz)), 2.8, 0, Math.PI * 2);
       this.ctx.fill();
     });
+
+    // Render hover tooltip on radar
+    if (this.hoverNode) {
+      const hx = Math.max(10, Math.min(w - 60, cx + (this.hoverNode.position.x / 10)));
+      const hy = Math.max(15, Math.min(h - 15, cy + (this.hoverNode.position.z / 10) - 8));
+
+      this.ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+      this.ctx.fillRect(hx - 4, hy - 12, 65, 14);
+      this.ctx.fillStyle = '#ffffff';
+      this.ctx.font = '9px sans-serif';
+      this.ctx.fillText((this.hoverNode.title || 'Note').substring(0, 10), hx, hy - 2);
+    }
   }
 }
+

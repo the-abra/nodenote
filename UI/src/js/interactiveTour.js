@@ -11,35 +11,44 @@ export class InteractiveTourController {
     this.steps = [
       {
         targetId: 'btn-add-node',
-        title: 'Create 3D Nodes',
-        content: 'Click "New Node" or press [N] on your keyboard to create glowing 3D note spheres in 3D space.',
-        position: 'bottom'
-      },
-      {
-        targetId: 'universe-search-input',
-        title: 'Command Palette & Search',
-        content: 'Press [Ctrl + K] or type here to instantly search nodes, #tags, or run universe commands.',
-        position: 'bottom'
-      },
-      {
-        targetId: 'btn-auto-organize',
-        title: '3D Galaxy Auto-Organize',
-        content: 'Click "Organize 3D" or press [O] to switch layout between Sphere, Tree Pyramid, Orbital Clusters, and 3D Force Physics!',
-        position: 'bottom'
-      },
-      {
-        targetId: 'btn-analytics',
-        title: 'Mind Map Analytics',
-        content: 'View real-time note metrics, total word count, 3D connection density, and completed task progress.',
+        title: '🪐 Create 3D Kinetic Nodes',
+        content: 'Click "New Node" or press [N] to spawn glowing 3D kinetic nodes into the universe. Left-drag any node or label to reposition it freely in 3D space.',
         position: 'bottom'
       },
       {
         targetId: null,
-        title: 'Middle-Click 3D Connections',
-        content: 'Middle-click (wheel click) any 3D node to activate 3D Connection Mode, then click a target node to connect them with 3D neural energy cables!',
+        title: '📝 Markdown Drawer & Core Customization',
+        content: 'Click any 3D node or title label to open the Right Drawer. Write rich Markdown, task checklists (- [ ]), and customize your core color in the Settings tab.',
         position: 'center'
+      },
+      {
+        targetId: null,
+        title: '🔗 3D Constellation Connections',
+        content: 'Middle-click (wheel click) any node to activate 3D Connection Mode, then click any other node to link them with flowing neural energy lines!',
+        position: 'center'
+      },
+      {
+        targetId: 'btn-auto-organize',
+        title: '🌌 3D Galaxy Auto-Organize',
+        content: 'Click "Organize 3D" or press [O] to auto-arrange your notes into a harmonious Fibonacci spherical galaxy with smooth 3D physics.',
+        position: 'bottom'
+      },
+      {
+        targetId: 'universe-search-input',
+        title: '🔍 Quick Note Search & Finder',
+        content: 'Press [Ctrl + K] or type here to quickly find notes. Press Enter or click any result to focus the camera in 3D and open the editor drawer.',
+        position: 'bottom'
+      },
+
+      {
+        targetId: 'media-player-wrapper',
+        title: '🎵 Continuous Music & Video Player',
+        content: 'Enjoy continuous background music from 偽リノ城塞 with play/pause, volume adjustment (+/-), and infinite video looping at the bottom-left!',
+        position: 'bottom'
       }
     ];
+
+
 
     this.initListeners();
   }

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 
 // Shared geometry and material for high-performance glowing pulse dots
-const PULSE_GEO = new THREE.SphereGeometry(3.5, 12, 12);
+const PULSE_GEO = new THREE.SphereGeometry(3, 8, 8);
 const PULSE_MAT = new THREE.MeshBasicMaterial({
   color: 0x64d2ff,
   transparent: true,
-  opacity: 0.95
+  opacity: 0.95,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
 });
 
 export class ConstellationManager {
@@ -16,23 +18,21 @@ export class ConstellationManager {
 
     this.connections = new Map(); // id -> { id, fromId, toId }
     this.lineMeshes = new Map(); // id -> THREE.Line
-    this.pulseMeshes = new Map(); // id -> THREE.Mesh
     this.curves = new Map(); // id -> THREE.Curve
 
     this.isConnectingMode = false;
     this.sourceNodeId = null;
 
-    // Authentic n8n Connector Material (Electric Cyan Vector Line)
-    this.sharedLineMaterial = new THREE.LineDashedMaterial({
-      color: 0x38bdf8,
-      dashSize: 8,
-      gapSize: 6,
-      transparent: true,
-      opacity: 0.85
-    });
+    // High performance InstancedMesh: 1 single draw call for all 500+ glowing pulses!
+    this.maxPulses = 500;
+    this.pulseInstancedMesh = new THREE.InstancedMesh(PULSE_GEO, PULSE_MAT, this.maxPulses);
+    this.pulseInstancedMesh.count = 0;
+    this.pulseInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.sceneManager.scene.add(this.pulseInstancedMesh);
+
+    this.dummyObject = new THREE.Object3D();
 
     this.initListeners();
-    this.initAnimationLoop();
   }
 
   addConnection(fromId, toId) {
@@ -62,13 +62,8 @@ export class ConstellationManager {
     if (mesh) {
       this.sceneManager.scene.remove(mesh);
       mesh.geometry.dispose();
+      if (mesh.material) mesh.material.dispose();
       this.lineMeshes.delete(id);
-    }
-
-    const pulse = this.pulseMeshes.get(id);
-    if (pulse) {
-      this.sceneManager.scene.remove(pulse);
-      this.pulseMeshes.delete(id);
     }
 
     this.curves.delete(id);
@@ -102,42 +97,29 @@ export class ConstellationManager {
     const start = new THREE.Vector3(nodeA.position.x, nodeA.position.y, nodeA.position.z);
     const end = new THREE.Vector3(nodeB.position.x, nodeB.position.y, nodeB.position.z);
 
-    let curve;
-    if (this.nodeManager && this.nodeManager.viewMode === 'cards') {
-      const cardHalfWidth = 150;
-      const isAleftOfB = nodeA.position.x <= nodeB.position.x;
-
-      if (isAleftOfB) {
-        start.x += cardHalfWidth;
-        end.x -= cardHalfWidth;
-      } else {
-        start.x -= cardHalfWidth;
-        end.x += cardHalfWidth;
-      }
-
-      // n8n Orthogonal S-Curve Cubic Bezier Calculation
-      const dx = Math.abs(end.x - start.x);
-      const offset = Math.max(dx * 0.5, 70);
-
-      const v1 = start.clone().add(new THREE.Vector3(isAleftOfB ? offset : -offset, 0, 0));
-      const v2 = end.clone().add(new THREE.Vector3(isAleftOfB ? -offset : offset, 0, 0));
-
-      curve = new THREE.CubicBezierCurve3(start, v1, v2, end);
-    } else {
-      const dist = start.distanceTo(end);
-      const midPoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-      midPoint.y += Math.min(dist * 0.15, 50);
-      curve = new THREE.QuadraticBezierCurve3(start, midPoint, end);
-    }
-
+    const dist = start.distanceTo(end);
+    const midPoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+    midPoint.y += Math.min(dist * 0.08, 35);
+    const curve = new THREE.QuadraticBezierCurve3(start, midPoint, end);
     this.curves.set(id, curve);
 
-    const points = curve.getPoints(24);
+    const points = curve.getPoints(32);
+
 
     let lineMesh = this.lineMeshes.get(id);
     if (!lineMesh) {
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      lineMesh = new THREE.Line(geometry, this.sharedLineMaterial);
+      const material = new THREE.LineDashedMaterial({
+        color: 0x38bdf8,
+        dashSize: 8,
+        gapSize: 5,
+        scale: 1,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      lineMesh = new THREE.Line(geometry, material);
       lineMesh.computeLineDistances();
       lineMesh.userData = { connectionId: id };
       this.sceneManager.scene.add(lineMesh);
@@ -146,34 +128,74 @@ export class ConstellationManager {
       lineMesh.geometry.setFromPoints(points);
       lineMesh.computeLineDistances();
     }
+  }
 
-    // Animated n8n Data Flow Pulse Dot
-    let pulseMesh = this.pulseMeshes.get(id);
-    if (!pulseMesh) {
-      pulseMesh = new THREE.Mesh(PULSE_GEO, PULSE_MAT);
-      this.sceneManager.scene.add(pulseMesh);
-      this.pulseMeshes.set(id, pulseMesh);
+
+  // Unified animation tick called by Scene3DManager master loop (0 extra RAFs, 1 draw call!)
+  update(time) {
+    if (this.curves.size === 0) {
+      if (this.pulseInstancedMesh.count !== 0) {
+        this.pulseInstancedMesh.count = 0;
+        this.pulseInstancedMesh.instanceMatrix.needsUpdate = true;
+      }
+      return;
     }
-  }
 
-  initAnimationLoop() {
-    const animate = (time) => {
-      requestAnimationFrame(animate);
+    let idx = 0;
+    const speed = 0.0006;
+    const dummy = this.dummyObject;
 
-      // Animate flowing data pulses along n8n connector curves
-      this.curves.forEach((curve, id) => {
-        const pulse = this.pulseMeshes.get(id);
-        if (pulse && curve) {
-          const speed = 0.0006;
-          const connIdx = parseInt(id.replace(/\D/g, ''), 10) || 0;
-          const progress = (time * speed + connIdx * 0.2) % 1;
-          const pos = curve.getPoint(progress);
-          if (pos) pulse.position.copy(pos);
+    this.curves.forEach((curve, id) => {
+      if (idx < this.maxPulses) {
+        const connIdx = parseInt(id.replace(/\D/g, ''), 10) || idx;
+        const progress = (time * speed + connIdx * 0.2) % 1;
+        const pos = curve.getPoint(progress);
+
+        if (pos) {
+          dummy.position.copy(pos);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          this.pulseInstancedMesh.setMatrixAt(idx, dummy.matrix);
+          idx++;
         }
-      });
-    };
-    requestAnimationFrame(animate);
+      }
+    });
+
+    this.pulseInstancedMesh.count = idx;
+    this.pulseInstancedMesh.instanceMatrix.needsUpdate = true;
   }
+
+  highlightConnectionsForNode(nodeId) {
+    if (!nodeId) {
+      this.clearHighlight();
+      return;
+    }
+
+    this.connections.forEach((conn, id) => {
+      const lineMesh = this.lineMeshes.get(id);
+      if (lineMesh && lineMesh.material) {
+        const isConnected = (conn.fromId === nodeId || conn.toId === nodeId);
+        if (isConnected) {
+          lineMesh.material.opacity = 1.0;
+          lineMesh.material.color.setHex(0x64d2ff);
+        } else {
+          lineMesh.material.opacity = 0.35;
+          lineMesh.material.color.setHex(0x1d4ed8);
+        }
+      }
+    });
+  }
+
+  clearHighlight() {
+    this.connections.forEach((_, id) => {
+      const lineMesh = this.lineMeshes.get(id);
+      if (lineMesh && lineMesh.material) {
+        lineMesh.material.opacity = 0.85;
+        lineMesh.material.color.setHex(0x38bdf8);
+      }
+    });
+  }
+
 
   updateConnectionsForNode(nodeId) {
     this.connections.forEach((conn, id) => {
@@ -182,6 +204,7 @@ export class ConstellationManager {
       }
     });
   }
+
 
   startConnecting(sourceId) {
     this.isConnectingMode = true;
@@ -219,10 +242,10 @@ export class ConstellationManager {
     });
     this.lineMeshes.clear();
 
-    this.pulseMeshes.forEach((pulse) => {
-      this.sceneManager.scene.remove(pulse);
-    });
-    this.pulseMeshes.clear();
+    if (this.pulseInstancedMesh) {
+      this.pulseInstancedMesh.count = 0;
+      this.pulseInstancedMesh.instanceMatrix.needsUpdate = true;
+    }
 
     this.curves.clear();
     this.connections.clear();
@@ -269,3 +292,4 @@ export class ConstellationManager {
     return Array.from(this.connections.values());
   }
 }
+

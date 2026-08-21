@@ -10,8 +10,16 @@ export class Scene3DManager {
     this.scene = new THREE.Scene();
     this.cssScene = new THREE.Scene();
 
-    // Transparent Deep Cosmic Background (Blending with Webpage Background Image)
     this.scene.background = null;
+
+    // Pre-allocated math objects to avoid per-frame GC pauses
+    this.frustum = new THREE.Frustum();
+    this.projScreenMatrix = new THREE.Matrix4();
+    this.camPos = new THREE.Vector3();
+
+    this.nodeManager = null;
+    this.constellationManager = null;
+    this.cameraAnimation = null;
 
     this.initCamera();
     this.initRenderers();
@@ -19,9 +27,6 @@ export class Scene3DManager {
     this.initLights();
     this.initBackgroundWallpaper();
     this.initDynamic3DStarfield();
-
-    this.targetMeshToFollow = null;
-    this.cameraAnimation = null;
 
     window.addEventListener('resize', () => this.onWindowResize());
 
@@ -32,7 +37,6 @@ export class Scene3DManager {
   initCamera() {
     const width = window.innerWidth;
     const height = window.innerHeight;
-    // Vast infinite perspective horizon up to 50,000 units
     this.camera = new THREE.PerspectiveCamera(45, width / height, 1, 50000);
     this.camera.position.set(0, 250, 850);
   }
@@ -41,12 +45,17 @@ export class Scene3DManager {
     const width = window.innerWidth;
     const height = window.innerHeight;
 
-    // High Performance WebGL Renderer with Alpha Transparency
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // APU/Low-VRAM safe WebGL Renderer (Clamped pixel ratio to prevent massive framebuffer VRAM overhead)
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance'
+    });
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.webglContainer.appendChild(this.renderer.domElement);
@@ -62,7 +71,6 @@ export class Scene3DManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.05;
 
-    // Expanded Infinite Universe Bounds
     this.controls.maxDistance = 12000;
     this.controls.minDistance = 30;
 
@@ -86,41 +94,57 @@ export class Scene3DManager {
     this.scene.add(rimLight);
   }
 
-  // MASSIVE 8K STARS MILKY WAY BACKGROUND WALLPAPER SPHERE (25,000 RADIUS)
+  // ORIGINAL HIGH-RESOLUTION COSMIC SPACE SKYBOX
   initBackgroundWallpaper() {
     const textureLoader = new THREE.TextureLoader();
-    textureLoader.load('/texture_pack/8k_stars_milky_way.jpg', (texture) => {
-      texture.colorSpace = THREE.SRGBColorSpace;
-      const bgGeo = new THREE.SphereGeometry(25000, 64, 64);
-      const bgMat = new THREE.MeshBasicMaterial({
-        map: texture,
-        side: THREE.BackSide,
-        depthWrite: false
-      });
-      this.bgSphere = new THREE.Mesh(bgGeo, bgMat);
-      this.scene.add(this.bgSphere);
-    }, undefined, (err) => {
-      console.error('Failed to load background wallpaper:', err);
+    const bgGeo = new THREE.SphereGeometry(25000, 64, 64);
+    
+    // Initial high-grade dark space material
+    const bgMat = new THREE.MeshBasicMaterial({
+      color: 0x05050c,
+      side: THREE.BackSide,
+      depthWrite: false
     });
+    
+    this.bgSphere = new THREE.Mesh(bgGeo, bgMat);
+    this.scene.add(this.bgSphere);
+
+    // Load original 8K Milky Way texture
+    textureLoader.load(
+      './texture_pack/8k_stars_milky_way.jpg',
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.generateMipmaps = false;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        bgMat.color.setHex(0xffffff);
+        bgMat.map = texture;
+        bgMat.needsUpdate = true;
+      },
+      undefined,
+      (err) => {
+        console.warn('8K texture load fallback:', err);
+      }
+    );
   }
 
-  // MASSIVE EXPANDED 3D STARFIELD (15,000 RADIUS)
+
+  // ULTRA LIGHTWEIGHT 3D STARFIELD (64x64 texture, 1000 points = ~16 KB VRAM)
   initDynamic3DStarfield() {
-    const starCount = 1800;
+    const starCount = 1000;
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(starCount * 3);
     const colors = new Float32Array(starCount * 3);
     const sizes = new Float32Array(starCount);
 
     const colorPalette = [
-      new THREE.Color(0xffffff), // Pure Crisp White
-      new THREE.Color(0xa0d8ff), // Icy Blue Star
-      new THREE.Color(0xffe4b5), // Soft Warm Amber Star
-      new THREE.Color(0xd8b4fe)  // Cosmic Violet Star
+      new THREE.Color(0xffffff),
+      new THREE.Color(0xa0d8ff),
+      new THREE.Color(0xffe4b5),
+      new THREE.Color(0xd8b4fe)
     ];
 
     for (let i = 0; i < starCount; i++) {
-      // Random 3D distribution in vast sphere shell (800px to 16,000px radius)
       const r = 800 + Math.random() * 15200;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
@@ -134,38 +158,36 @@ export class Scene3DManager {
       colors[i * 3 + 1] = color.g;
       colors[i * 3 + 2] = color.b;
 
-      sizes[i] = Math.random() * 2.2 + 0.6;
+      sizes[i] = Math.random() * 2.0 + 0.6;
     }
 
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
-    // Circular Glowing Star Canvas Texture (256x256 HD Texture)
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = 64;
+    canvas.height = 64;
     const ctx = canvas.getContext('2d');
 
-    const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
     grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    grad.addColorStop(0.3, 'rgba(255, 255, 255, 0.7)');
-    grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.2)');
+    grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.7)');
+    grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.15)');
     grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(128, 128, 128, 0, Math.PI * 2);
+    ctx.arc(32, 32, 32, 0, Math.PI * 2);
     ctx.fill();
 
     const starTexture = new THREE.CanvasTexture(canvas);
-    starTexture.generateMipmaps = true;
-    starTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    starTexture.generateMipmaps = false;
+    starTexture.minFilter = THREE.LinearFilter;
     starTexture.magFilter = THREE.LinearFilter;
 
-
     const material = new THREE.PointsMaterial({
-      size: 2.5,
+      size: 2.2,
       vertexColors: true,
       map: starTexture,
       transparent: true,
@@ -181,14 +203,11 @@ export class Scene3DManager {
   flyCameraTo(targetPosition, lookAtPosition, duration = 1200) {
     const startCamPos = this.camera.position.clone();
     const startTarget = this.controls.target.clone();
-
     const startTime = performance.now();
 
     this.cameraAnimation = (now) => {
       const elapsed = now - startTime;
       const progress = Math.min(elapsed / duration, 1);
-
-      // Smooth Cubic Easing
       const ease = 1 - Math.pow(1 - progress, 3);
 
       this.camera.position.lerpVectors(startCamPos, targetPosition, ease);
@@ -220,15 +239,19 @@ export class Scene3DManager {
     this.nodeManager = nodeManager;
   }
 
-  animate() {
+  setConstellationManager(constellationManager) {
+    this.constellationManager = constellationManager;
+  }
+
+  animate(time = 0) {
     requestAnimationFrame(this.animate);
 
-    // Boundless universe clamp (8,000px radius)
+    // Universe bounds clamp
     if (this.controls && this.controls.target.length() > 8000) {
       this.controls.target.setLength(8000);
     }
 
-    // Continuous ultra-slow cosmic starfield drift
+    // Starfield & background drift
     if (this.starfield) {
       this.starfield.rotation.y += 0.00008;
       this.starfield.rotation.x += 0.00003;
@@ -238,39 +261,25 @@ export class Scene3DManager {
       this.bgSphere.rotation.y += 0.00002;
     }
 
-    // High-Performance Frustum Culling & Distance LOD for 200+ Nodes
-    if (this.nodeManager && this.nodeManager.cssLabels.size > 0) {
-      const frustum = new THREE.Frustum();
-      const projScreenMatrix = new THREE.Matrix4();
-      projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-      frustum.setFromProjectionMatrix(projScreenMatrix);
+    this.controls.update();
 
-      const camPos = this.camera.position;
-      const maxLODDist = 3000; // Hide HTML labels beyond 3,000px distance
+    // Prepare Frustum & Camera Matrix once per frame for LOD & culling
+    this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
+    this.camPos.copy(this.camera.position);
 
-      this.nodeManager.nodes.forEach((node) => {
-        const cssObj = this.nodeManager.cssLabels.get(node.id);
-        if (cssObj) {
-          const nodePos = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
-          const dist = camPos.distanceTo(nodePos);
-          const inFrustum = frustum.containsPoint(nodePos);
-
-          if (!inFrustum || dist > maxLODDist) {
-            if (cssObj.element.style.display !== 'none') {
-              cssObj.element.style.display = 'none';
-            }
-          } else {
-            if (cssObj.element.style.display !== 'block') {
-              cssObj.element.style.display = 'block';
-            }
-          }
-        }
-      });
+    // Unified node updates (orientation + culling in single pass, zero forced reflows)
+    if (this.nodeManager) {
+      this.nodeManager.update(this.camera, this.frustum, this.camPos);
     }
 
-    this.controls.update();
+    // Unified constellation pulse update (1 draw call instanced mesh)
+    if (this.constellationManager) {
+      this.constellationManager.update(time);
+    }
+
     this.renderer.render(this.scene, this.camera);
     this.cssRenderer.render(this.cssScene, this.camera);
   }
-
 }
+

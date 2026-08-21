@@ -7,8 +7,9 @@ import { ExportImportManager } from './exportImportManager.js';
 import { MinimapController } from './minimapController.js';
 import { CosmicAudioManager } from './audioManager.js';
 import { SciFiLoadingScreen } from './loadingScreen.js';
-import { CommandPaletteController } from './commandPalette.js';
 import { InteractiveTourController } from './interactiveTour.js';
+import { MediaPlayerController } from './mediaPlayerController.js';
+
 
 
 
@@ -54,10 +55,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-  // 4. Initialize Core Managers
-  const nodeManager = new NodeManager(sceneManager, saveToLocalStorage);
+  // 4. Audio Manager for Tactile SFX Chimes
+  const audioManager = new CosmicAudioManager();
+
+  // 5. Initialize Core Managers
+  const nodeManager = new NodeManager(sceneManager, saveToLocalStorage, null, null, audioManager);
   sceneManager.setNodeManager(nodeManager);
   const constellationManager = new ConstellationManager(sceneManager, nodeManager, saveToLocalStorage);
+  sceneManager.setConstellationManager(constellationManager);
   nodeManager.setConstellationManager(constellationManager);
 
   window.nodeManager = nodeManager;
@@ -65,40 +70,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-  // 5. Export/Import Manager
+  // 6. Export/Import Manager
   const exportImportManager = new ExportImportManager(nodeManager, constellationManager);
   nodeManager.exportImportManager = exportImportManager;
 
-  // 6. Audio Manager
-  const audioManager = new CosmicAudioManager();
-  const soundLabel = document.getElementById('sound-toggle-label');
-  document.getElementById('btn-toggle-sound')?.addEventListener('click', () => {
-    const isPlaying = audioManager.toggleSound();
-    if (soundLabel) soundLabel.textContent = isPlaying ? 'On' : 'Off';
-  });
+  // 7. Bottom-Left Music & Video Player (偽リノ城塞.mp4)
+  const mediaPlayer = new MediaPlayerController();
+  window.mediaPlayer = mediaPlayer;
 
-  // 7. Initialize Markdown Right Panel Modal
+  // 8. Initialize Markdown Right Panel Modal
   const markdownModal = new MarkdownModalController(nodeManager, constellationManager);
   nodeManager.setMarkdownModal(markdownModal);
-
-  // 8. Initialize Raycast/Linear Style Command Palette
-  const commandPalette = new CommandPaletteController(
-    nodeManager,
-    sceneManager,
-    markdownModal,
-    exportImportManager,
-    audioManager
-  );
 
   // 9. Initialize 3D Minimap Radar
   const minimapController = new MinimapController(nodeManager, sceneManager, markdownModal);
 
-  // 10. Initialize Search Controller (Ctrl + K)
+  // 10. Initialize Fast Node Search Finder (Ctrl + K)
   const searchController = new SearchController(nodeManager, sceneManager, markdownModal);
+
 
   // 11. Initialize Interactive Usage Teacher / Onboarding Tour
   const interactiveTour = new InteractiveTourController(nodeManager, sceneManager, markdownModal);
   interactiveTour.autoStartIfFirstTime();
+
+  document.getElementById('btn-start-tour')?.addEventListener('click', () => {
+    interactiveTour.start();
+  });
 
 
 
@@ -124,21 +121,6 @@ document.addEventListener('DOMContentLoaded', () => {
     exportImportManager.showToast('3D Galaxy Auto-Organized!');
   });
 
-  // View Mode Switcher Button (Cards vs Spheres)
-  const viewModeLabel = document.getElementById('view-mode-toggle-label');
-  const updateViewModeLabel = () => {
-    if (viewModeLabel && nodeManager) {
-      viewModeLabel.textContent = nodeManager.viewMode === 'cards' ? 'View: Cards' : 'View: Spheres';
-    }
-  };
-  updateViewModeLabel();
-
-  document.getElementById('btn-toggle-view-mode')?.addEventListener('click', () => {
-    const nextMode = nodeManager.viewMode === 'cards' ? 'spheres' : 'cards';
-    nodeManager.setViewMode(nextMode);
-    updateViewModeLabel();
-    exportImportManager.showToast(`Switched to 3D ${nextMode === 'cards' ? 'Spatial Cards' : 'Cosmic Spheres'} Mode`);
-  });
 
   // Clean Universe Button
   document.getElementById('btn-clean-universe')?.addEventListener('click', () => {

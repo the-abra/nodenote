@@ -26,9 +26,9 @@
 
   <!-- Unified Igloo Inc Floating Navigation Header (Top Center) -->
   <header class="igloo-header-bar" id="igloo-top-bar">
-    <button class="header-btn btn-primary-pill" id="btn-add-node" title="Create New Node (N)">
-      <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      <span class="btn-text">New Node</span>
+    <button class="header-btn" id="btn-add-node" title="Create New Node (N)">
+      <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span class="btn-text">Node</span>
     </button>
 
     <div class="header-divider"></div>
@@ -45,14 +45,8 @@
     <div class="header-actions">
       <button class="header-btn" id="btn-auto-organize" title="Organize 3D Galaxy">
         <svg class="lucide-icon text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-        <span class="btn-text">Organize 3D</span>
+        <span class="btn-text">Organize</span>
       </button>
-
-      <button class="header-btn" id="btn-toggle-view-mode" title="Toggle View Mode: 3D Cards / 3D Spheres">
-        <svg class="lucide-icon text-amber" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-        <span id="view-mode-toggle-label" class="btn-text">View: Cards</span>
-      </button>
-
 
       <button class="header-btn" id="btn-analytics" title="Universe Analytics Dashboard">
         <svg class="lucide-icon text-purple" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -64,10 +58,7 @@
         <span class="btn-text">Guide</span>
       </button>
 
-      <button class="header-btn" id="btn-toggle-sound" title="Cosmic Soundscape">
-        <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-        <span id="sound-toggle-label" class="badge">Off</span>
-      </button>
+
 
       <button class="header-btn" id="btn-export-md" title="Export Obsidian Markdown Bundle">
         <svg class="lucide-icon text-blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -85,6 +76,13 @@
     <div id="bookmarks-list" class="bookmarks-list"></div>
   </div>
 
+  <!-- Tag Isolation Filter HUD Badge (Top Left Sub-Bar) -->
+  <div id="tag-filter-hud" class="tag-filter-hud hidden">
+    <span class="hud-tag-icon">#</span>
+    <span id="tag-filter-label">Filtering by #tag</span>
+    <button id="btn-clear-tag-filter" class="hud-clear-btn" title="Clear Tag Filter">&times;</button>
+  </div>
+
   <!-- Floating Mobile Action Dock Bar (Bottom Center) -->
   <nav class="mobile-bottom-dock" id="mobile-dock">
     <button class="dock-btn" id="dock-btn-add" title="New Node">
@@ -93,15 +91,11 @@
     </button>
     <button class="dock-btn" id="dock-btn-organize" title="Organize 3D">
       <svg class="lucide-icon text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-      <span>Layout</span>
+      <span>Organize</span>
     </button>
-    <button class="dock-btn" id="dock-btn-search" title="Search">
-      <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <button class="dock-btn" id="dock-btn-search" title="Search Universe">
+      <svg class="lucide-icon text-purple" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span>Search</span>
-    </button>
-    <button class="dock-btn" id="dock-btn-export" title="Export">
-      <svg class="lucide-icon text-blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <span>Export</span>
     </button>
   </nav>
 
@@ -178,6 +172,44 @@
     </div>
   </div>
 
+  <!-- 3D Node Glassmorphic Context Menu (Right Click) -->
+  <div id="node-context-menu" class="node-context-menu hidden">
+    <div class="context-item" id="ctx-open">
+      <svg class="lucide-icon text-blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+      <span>Open in Drawer</span>
+      <kbd>Enter</kbd>
+    </div>
+    <div class="context-item" id="ctx-connect">
+      <svg class="lucide-icon text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      <span>Connect to...</span>
+      <kbd>C</kbd>
+    </div>
+    <div class="context-item" id="ctx-focus">
+      <svg class="lucide-icon text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>Focus Camera</span>
+      <kbd>F</kbd>
+    </div>
+    <div class="context-item" id="ctx-bookmark">
+      <svg class="lucide-icon text-amber" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      <span>Bookmark</span>
+      <kbd>B</kbd>
+    </div>
+    <div class="context-divider"></div>
+    <div class="context-colors-row">
+      <button class="ctx-color-dot" data-color="default" style="background:#ffffff;" title="White"></button>
+      <button class="ctx-color-dot" data-color="blue" style="background:#38bdf8;" title="Cyan"></button>
+      <button class="ctx-color-dot" data-color="green" style="background:#4ade80;" title="Green"></button>
+      <button class="ctx-color-dot" data-color="red" style="background:#f87171;" title="Red"></button>
+      <button class="ctx-color-dot" data-color="purple" style="background:#c084fc;" title="Purple"></button>
+    </div>
+    <div class="context-divider"></div>
+    <div class="context-item danger" id="ctx-delete">
+      <svg class="lucide-icon text-red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+      <span>Delete Node</span>
+      <kbd>Del</kbd>
+    </div>
+  </div>
+
   <!-- Zero-Click Floating Hover Preview Card Tooltip -->
   <div id="hover-preview-card" class="hover-preview-card hidden">
     <div class="hover-card-header">
@@ -190,6 +222,56 @@
 
   <!-- Hidden File Input for JSON Import -->
   <input type="file" id="json-file-input" accept=".json" class="hidden">
+
+  <!-- Vision Pro Glass Minimalist Music/Video Player (Bottom Left) -->
+  <div class="media-player-container vision-card" id="media-player-wrapper">
+    <!-- Full-bleed background video with cinematic gradient mask -->
+    <div class="media-video-backdrop">
+      <video id="media-player-video" src="./偽リノ城塞.mp4" autoplay loop playsinline preload="auto"></video>
+      <div class="media-gradient-mask"></div>
+    </div>
+
+    <!-- Top Info Bar: Track Title & Live Equalizer -->
+    <div class="media-card-top">
+      <div class="media-track-info">
+        <span class="media-track-title">偽リノ城塞</span>
+        <span class="media-track-sub">Fortress of Lies</span>
+      </div>
+      <div class="media-eq-visualizer" id="media-eq-visualizer" title="Audio Spectrum">
+        <span class="eq-bar eq-1"></span>
+        <span class="eq-bar eq-2"></span>
+        <span class="eq-bar eq-3"></span>
+        <span class="eq-bar eq-4"></span>
+        <span class="eq-bar eq-5"></span>
+      </div>
+    </div>
+
+    <!-- Bottom Controls & Volume Row -->
+    <div class="media-card-bottom">
+      <div class="media-controls-row">
+        <button id="media-btn-vol-down" class="media-glass-btn" title="Decrease Volume (-10%)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+
+        <button id="media-btn-play" class="media-glass-btn media-play-pill" title="Play / Pause">
+          <svg id="media-icon-play" class="lucide-icon" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <svg id="media-icon-pause" class="lucide-icon hidden" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+
+        <button id="media-btn-vol-up" class="media-glass-btn" title="Increase Volume (+10%)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+
+      <div class="media-vol-row">
+        <div class="media-vol-track" id="media-vol-track" title="Volume Track">
+          <div id="media-vol-fill" class="media-vol-fill" style="width: 50%;"></div>
+        </div>
+        <span id="media-vol-text" class="media-vol-badge">50%</span>
+      </div>
+    </div>
+  </div>
+
 
   <!-- 3D Glassmorphic Universe Radar Minimap (Bottom Right) -->
   <div class="minimap-container" id="minimap-wrapper">
@@ -209,6 +291,7 @@
         <input type="text" id="modal-node-title" placeholder="Node Title..." class="modal-title-input">
       </div>
       <div class="header-right-btns">
+        <button class="card-btn" id="btn-split-view" title="Toggle Split-Screen Edit & Preview">Split</button>
         <button class="card-btn" id="btn-bookmark-node" title="Pin to Bookmarks">Bookmark</button>
         <button class="card-btn" id="btn-close-modal" title="Close">&times;</button>
       </div>
@@ -244,7 +327,7 @@
         <button type="button" class="tb-btn" data-md="- [ ] " title="Checklist"><svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></button>
         <button type="button" class="tb-btn" data-md="> " title="Quote"><svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h3c0 4-2 6-4 6.5"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h3c0 4-2 6-4 6.5"/></svg></button>
         <button type="button" class="tb-btn" data-md="```javascript\n" data-md-end="\n```" title="Code Block"><svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>
-        
+
         <button type="button" class="tb-btn" id="btn-voice-dictate" title="Voice-to-Text Dictation">
           <svg class="lucide-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
         </button>
@@ -256,7 +339,25 @@
         </label>
       </div>
 
-      <textarea id="markdown-textarea" placeholder="Write your notes in Markdown format... (Use #tags like #dev, #design)" rows="14"></textarea>
+      <div class="editor-main-container">
+        <textarea id="markdown-textarea" placeholder="Write your notes in Markdown format... (Use #tags like #dev, #design)" rows="14"></textarea>
+        <!-- Dedicated Split View Live Preview Panel -->
+        <div id="split-preview-pane" class="split-preview-pane hidden">
+          <div id="split-preview-output" class="markdown-preview-body"></div>
+        </div>
+      </div>
+
+      <!-- Live Document Statistics & Auto-Save Indicator -->
+      <div class="editor-stats-bar" id="editor-stats-bar">
+        <span id="auto-save-badge" class="auto-save-badge">● Saved</span>
+        <div class="doc-metrics">
+          <span id="stat-doc-words">0 words</span>
+          <span class="stat-dot">•</span>
+          <span id="stat-doc-chars">0 chars</span>
+          <span class="stat-dot">•</span>
+          <span id="stat-doc-readtime">1 min read</span>
+        </div>
+      </div>
     </div>
 
     <!-- Tab 2: Live Markdown Preview -->

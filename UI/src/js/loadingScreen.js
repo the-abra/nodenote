@@ -27,10 +27,10 @@ export class SciFiLoadingScreen {
 
   startPreloadSequence() {
     const quotes = [
-      '8K Samanyolu yıldız haritası yükleniyor...',
-      'Gök cisimleri ve atmosferik kaplamalar senkronize ediliyor...',
-      'EVE taktiksel uzay radar kanalları açılıyor...',
-      'Zihin evreni hazır!'
+      'Initializing 3D Mind Universe...',
+      'Setting up spatial node graph...',
+      'Preparing constellation connector engine...',
+      'Universe ready!'
     ];
 
     let progress = 0;

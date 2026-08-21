@@ -91,6 +91,17 @@ export class MarkdownModalController {
     const closeBtn = document.getElementById('btn-close-modal');
     closeBtn?.addEventListener('click', () => this.close());
 
+    // Split-Screen Mode Toggle
+    document.getElementById('btn-split-view')?.addEventListener('click', () => {
+      this.modalEl.classList.toggle('split-view-active');
+      const isSplit = this.modalEl.classList.contains('split-view-active');
+      const splitPane = document.getElementById('split-preview-pane');
+      if (splitPane) {
+        splitPane.classList.toggle('hidden', !isSplit);
+        if (isSplit) this.renderSplitPreview();
+      }
+    });
+
     // Tabs
     this.modalEl?.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -126,14 +137,30 @@ export class MarkdownModalController {
       }
     });
 
-
-    // Auto-extract Title from Markdown Header (# Heading)
+    // Auto-extract Title from Markdown Header (# Heading) & Live Stats
     document.getElementById('markdown-textarea')?.addEventListener('input', (e) => {
       if (!this.activeNodeId) return;
 
       const content = e.target.value;
-      const headingMatch = content.match(/^#+\s+(.*$)/m);
+      this.updateDocStats(content);
 
+      if (this.modalEl.classList.contains('split-view-active')) {
+        this.renderSplitPreview();
+      }
+
+      // Auto save indicator feedback
+      const badge = document.getElementById('auto-save-badge');
+      if (badge) {
+        badge.textContent = '● Saving...';
+        badge.classList.add('saving');
+        clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => {
+          badge.textContent = '● Saved';
+          badge.classList.remove('saving');
+        }, 400);
+      }
+
+      const headingMatch = content.match(/^#+\s+(.*$)/m);
       if (headingMatch && headingMatch[1].trim()) {
         const extractedTitle = headingMatch[1].trim();
         const titleInput = document.getElementById('modal-node-title');
@@ -173,6 +200,31 @@ export class MarkdownModalController {
       this.close();
     });
   }
+
+  updateDocStats(content) {
+    const words = (content || '').trim().split(/\s+/).filter(Boolean).length;
+    const chars = (content || '').length;
+    const readTime = Math.max(1, Math.ceil(words / 200));
+
+    const statWords = document.getElementById('stat-doc-words');
+    const statChars = document.getElementById('stat-doc-chars');
+    const statRead = document.getElementById('stat-doc-readtime');
+
+    if (statWords) statWords.textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
+    if (statChars) statChars.textContent = `${chars} chars`;
+    if (statRead) statRead.textContent = `${readTime} min read`;
+  }
+
+  renderSplitPreview() {
+    const splitOut = document.getElementById('split-preview-output');
+    const textarea = document.getElementById('markdown-textarea');
+    if (splitOut && textarea) {
+      const rawMd = textarea.value || '';
+      splitOut.innerHTML = this.parseMarkdown(rawMd);
+      this.attachTagListeners(splitOut);
+    }
+  }
+
 
   initTemplates() {
     const templates = {
@@ -404,6 +456,10 @@ export class MarkdownModalController {
   }
 
   open(nodeId) {
+    if (this.constellationManager) {
+      this.constellationManager.clearHighlight();
+    }
+
     const node = this.nodeManager.nodes.get(nodeId);
     if (!node || !this.modalEl) return;
 
@@ -425,8 +481,12 @@ export class MarkdownModalController {
       chip.classList.toggle('active', chip.dataset.color === color);
     });
 
+    this.updateDocStats(node.content || '');
     this.renderRelationshipInspector(nodeId);
     this.renderPreview();
+    if (this.modalEl.classList.contains('split-view-active')) {
+      this.renderSplitPreview();
+    }
   }
 
 
@@ -469,7 +529,11 @@ export class MarkdownModalController {
     this.modalEl?.classList.add('hidden');
     this.activeNodeId = null;
     this.nodeManager.selectedNodeId = null;
+    if (this.constellationManager) {
+      this.constellationManager.clearHighlight();
+    }
   }
+
 
   renderPreview() {
     const outputEl = document.getElementById('markdown-preview-output');
@@ -483,6 +547,20 @@ export class MarkdownModalController {
     }
 
     outputEl.innerHTML = this.parseMarkdown(rawMd);
+    this.attachTagListeners(outputEl);
+  }
+
+  attachTagListeners(container) {
+    if (!container) return;
+    container.querySelectorAll('.md-tag-badge').forEach(tagEl => {
+      tagEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tag = tagEl.dataset.tag;
+        if (tag && this.nodeManager) {
+          this.nodeManager.filterByTag(tag);
+        }
+      });
+    });
   }
 
   parseMarkdown(md) {
@@ -493,8 +571,14 @@ export class MarkdownModalController {
 
     html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
 
+    // GitHub-Style Callout Blocks
+    html = html.replace(/^&gt;\s+\[!NOTE\]\s*(.*$)/gim, '<div class="callout-box callout-note"><strong class="callout-title">ℹ️ Note</strong>$1</div>');
+    html = html.replace(/^&gt;\s+\[!TIP\]\s*(.*$)/gim, '<div class="callout-box callout-tip"><strong class="callout-title">💡 Tip</strong>$1</div>');
+    html = html.replace(/^&gt;\s+\[!WARNING\]\s*(.*$)/gim, '<div class="callout-box callout-warning"><strong class="callout-title">⚠️ Warning</strong>$1</div>');
+    html = html.replace(/^&gt;\s+\[!IMPORTANT\]\s*(.*$)/gim, '<div class="callout-box callout-important"><strong class="callout-title">🚨 Important</strong>$1</div>');
+
     html = html.replace(/^### (.*$)/gim, '<h3>$1</h3>');
-    html = html.replace(/^## (.*$)/gim, '<h2>$2</h2>');
+    html = html.replace(/^## (.*$)/gim, '<h2>$1</h2>');
     html = html.replace(/^# (.*$)/gim, '<h1>$1</h1>');
 
     // Parse image references (including localmedia: references resolved from LocalStorage)
@@ -505,6 +589,9 @@ export class MarkdownModalController {
 
     html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+
+    // Hashtags like #dev, #design
+    html = html.replace(/(^|\s)#([a-zA-Z0-9_-]+)/g, '$1<span class="md-tag-badge" data-tag="#$2">#$2</span>');
 
     html = html.replace(/^&gt; (.*$)/gim, '<blockquote>$1</blockquote>');
 
@@ -519,3 +606,4 @@ export class MarkdownModalController {
     return `<p>${html}</p>`;
   }
 }
+

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CSS3DObject } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
 
 // Shared Geometries & Materials for 200+ Node High Performance
-const SHARED_CORE_GEO = new THREE.SphereGeometry(6, 20, 20);
+const SHARED_CORE_GEO = new THREE.SphereGeometry(6, 12, 12);
 const SHARED_CORE_MAT = new THREE.MeshBasicMaterial({
   color: 0xffffff,
   transparent: true,
@@ -14,24 +14,23 @@ let SHARED_HALO_TEXTURE = null;
 function getSharedHaloTexture() {
   if (!SHARED_HALO_TEXTURE) {
     const haloCanvas = document.createElement('canvas');
-    haloCanvas.width = 512;
-    haloCanvas.height = 512;
+    haloCanvas.width = 128;
+    haloCanvas.height = 128;
     const ctx = haloCanvas.getContext('2d');
-    ctx.clearRect(0, 0, 512, 512);
 
-    const grad = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
+    const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
     grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
     grad.addColorStop(0.3, 'rgba(255, 255, 255, 0.85)');
     grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.25)');
     grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(256, 256, 256, 0, Math.PI * 2);
+    ctx.arc(64, 64, 64, 0, Math.PI * 2);
     ctx.fill();
 
     SHARED_HALO_TEXTURE = new THREE.CanvasTexture(haloCanvas);
-    SHARED_HALO_TEXTURE.generateMipmaps = true;
-    SHARED_HALO_TEXTURE.minFilter = THREE.LinearMipmapLinearFilter;
+    SHARED_HALO_TEXTURE.generateMipmaps = false;
+    SHARED_HALO_TEXTURE.minFilter = THREE.LinearFilter;
     SHARED_HALO_TEXTURE.magFilter = THREE.LinearFilter;
   }
   return SHARED_HALO_TEXTURE;
@@ -39,52 +38,32 @@ function getSharedHaloTexture() {
 
 const COLOR_HEX_MAP = {
   default: 0xffffff,
-  blue: 0x64d2ff,
-  green: 0x30d158,
-  red: 0xff453a,
-  purple: 0xbf5af2
+  blue: 0x38bdf8,
+  green: 0x4ade80,
+  red: 0xf87171,
+  purple: 0xc084fc
 };
 
-function createRoundedBoxGeometry(width, height, depth, radius = 14) {
-  const shape = new THREE.Shape();
-  const x = -width / 2;
-  const y = -height / 2;
-  const r = Math.min(radius, width / 2, height / 2);
-
-  shape.moveTo(x + r, y);
-  shape.lineTo(x + width - r, y);
-  shape.quadraticCurveTo(x + width, y, x + width, y + r);
-  shape.lineTo(x + width, y + height - r);
-  shape.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  shape.lineTo(x + r, y + height);
-  shape.quadraticCurveTo(x, y + height, x, y + height - r);
-  shape.lineTo(x, y + r);
-  shape.quadraticCurveTo(x, y, x + r, y);
-
-  const extrudeSettings = {
-    depth: depth,
-    bevelEnabled: false,
-    steps: 1
-  };
-
-  const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
-  geometry.center();
-  return geometry;
-}
+const SHARED_HIT_GEO = new THREE.SphereGeometry(45, 8, 8);
+const SHARED_HIT_MAT = new THREE.MeshBasicMaterial({ visible: false });
 
 export class NodeManager {
 
-
-  constructor(sceneManager, onStateChanged, markdownModal, constellationManager) {
+  constructor(sceneManager, onStateChanged, markdownModal, constellationManager, audioManager) {
     this.sceneManager = sceneManager;
     this.onStateChanged = onStateChanged;
     this.markdownModal = markdownModal;
     this.constellationManager = constellationManager;
+    this.audioManager = audioManager;
 
     this.nodes = new Map(); // id -> nodeData
     this.meshObjects = new Map(); // id -> THREE.Group
     this.cssLabels = new Map(); // id -> CSS3DObject
     this.selectedNodeId = null;
+    this.activeFilterTag = null;
+
+    // Pre-allocated math vector for master loop lookAt calculations
+    this.dummyTarget = new THREE.Vector3();
 
     // Raycasting & Dragging
     this.raycaster = new THREE.Raycaster();
@@ -97,45 +76,9 @@ export class NodeManager {
     this.planeIntersect = new THREE.Vector3();
     this.dragOffset = new THREE.Vector3();
 
-    this.viewMode = localStorage.getItem('3d_canvas_view_mode') || 'cards';
-
-    this.initRenderLoop();
     this.initInteractionListeners();
     this.initKeyboardShortcuts();
-  }
-
-  setNodeDisplayMode(id, displayType) {
-    const cssObj = this.cssLabels.get(id);
-    if (cssObj && cssObj.element) {
-      cssObj.element.classList.remove('view-mode-card', 'view-mode-sphere');
-      cssObj.element.classList.add(displayType === 'card' ? 'view-mode-card' : 'view-mode-sphere');
-    }
-    const meshGroup = this.meshObjects.get(id);
-    if (meshGroup) {
-      const isSphere = displayType === 'sphere';
-      meshGroup.visible = true;
-      meshGroup.children.forEach(child => {
-        if (child.name === 'coreMesh' || child.name === 'haloSprite') {
-          child.visible = isSphere;
-        }
-        if (child.name === 'cardBackingMesh') {
-          child.visible = !isSphere;
-        }
-      });
-    }
-    if (this.constellationManager) {
-      this.constellationManager.updateConnectionsForNode(id);
-    }
-  }
-
-  setViewMode(mode) {
-    this.viewMode = mode;
-    localStorage.setItem('3d_canvas_view_mode', mode);
-
-    const displayType = mode === 'cards' ? 'card' : 'sphere';
-    this.nodes.forEach((_, id) => {
-      this.setNodeDisplayMode(id, displayType);
-    });
+    this.initContextMenuListeners();
   }
 
   setConstellationManager(mgr) {
@@ -144,6 +87,10 @@ export class NodeManager {
 
   setMarkdownModal(modal) {
     this.markdownModal = modal;
+  }
+
+  setAudioManager(audioManager) {
+    this.audioManager = audioManager;
   }
 
   incrementConnectionsCount(id) {
@@ -163,7 +110,7 @@ export class NodeManager {
       if (headingMatch && headingMatch[1].trim()) {
         title = headingMatch[1].trim();
       } else {
-        title = 'New Node';
+        title = 'New Note';
       }
     }
 
@@ -171,7 +118,8 @@ export class NodeManager {
       id,
       title,
       content,
-      level: data.level || 1,
+      color: data.color || 'default',
+      isBookmarked: !!data.isBookmarked,
       status: data.status || 'in_progress',
       baseRadius: data.baseRadius || 34,
       position: data.position || { x: (Math.random() - 0.5) * 400, y: (Math.random() - 0.5) * 200, z: (Math.random() - 0.5) * 200 },
@@ -181,13 +129,12 @@ export class NodeManager {
 
     this.nodes.set(id, nodeData);
 
-    // Build WebGL hit target for 3D dragging
+    // Build WebGL glowing core & halo
     const nodeMesh = this.buildNodeMesh(nodeData);
-    nodeMesh.visible = this.viewMode === 'spheres';
     this.sceneManager.scene.add(nodeMesh);
     this.meshObjects.set(id, nodeMesh);
 
-    // Build HTML element (Loader + Spatial Card)
+    // Build HTML 3D spinning kinetic orbiter
     const loaderEl = this.buildSpinning3DLoaderElement(nodeData);
     const cssObject = new CSS3DObject(loaderEl);
     cssObject.position.set(nodeData.position.x, nodeData.position.y, nodeData.position.z);
@@ -195,238 +142,20 @@ export class NodeManager {
     this.sceneManager.cssScene.add(cssObject);
     this.cssLabels.set(id, cssObject);
 
+    if (this.audioManager) this.audioManager.playCreateChime();
     if (this.onStateChanged) this.onStateChanged();
     return nodeData;
   }
 
   getEffectiveRadius(node) {
-    const lvlMultiplier = 1 + ((node.level || 1) - 1) * 0.2;
     const growthFactor = Math.pow(1.01, node.connectionsCount || 0);
-    return node.baseRadius * lvlMultiplier * growthFactor;
+    return (node.baseRadius || 34) * growthFactor;
   }
 
-  renderCardBodyHTML(markdownText) {
-    if (!markdownText || !markdownText.trim()) {
-      return '<em style="color: var(--text-muted);">Empty note... Double click to write.</em>';
-    }
-
-    let html = markdownText
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-    html = html.replace(/^### (.*$)/gim, '<h3>$1</h3>');
-    html = html.replace(/^## (.*$)/gim, '<h2>$1</h2>');
-    html = html.replace(/^# (.*$)/gim, '<h1>$1</h1>');
-
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
-
-    let checkboxIdx = 0;
-    html = html.replace(/^- \[x\] (.*$)/gim, (match, text) => {
-      const el = `<li class="done"><input type="checkbox" class="spatial-card-checkbox" data-idx="${checkboxIdx}" checked /> ${text}</li>`;
-      checkboxIdx++;
-      return el;
-    });
-    html = html.replace(/^- \[ \] (.*$)/gim, (match, text) => {
-      const el = `<li><input type="checkbox" class="spatial-card-checkbox" data-idx="${checkboxIdx}" /> ${text}</li>`;
-      checkboxIdx++;
-      return el;
-    });
-
-    html = html.replace(/^- (.*$)/gim, '<li>• $1</li>');
-    html = html.replace(/(\n\n)/g, '<br/>');
-
-    return html;
-  }
-
-  toggleMarkdownCheckbox(nodeId, targetIdx, isChecked) {
-    const node = this.nodes.get(nodeId);
-    if (!node) return;
-
-    let currentIdx = 0;
-    const newContent = (node.content || '').replace(/^- \[[ x]\] (.*$)/gim, (match, taskText) => {
-      if (currentIdx === targetIdx) {
-        currentIdx++;
-        return isChecked ? `- [x] ${taskText}` : `- [ ] ${taskText}`;
-      }
-      currentIdx++;
-      return match;
-    });
-
-    this.updateNodeProperties(nodeId, { content: newContent });
-  }
-
-  buildSpatialCardElement(node) {
-    const card = document.createElement('div');
-    card.className = `spatial-card ${node.color && node.color !== 'default' ? 'color-' + node.color : ''}`;
-    if (this.selectedNodeId === node.id) card.classList.add('selected');
-
-    const accentBar = document.createElement('div');
-    accentBar.className = 'spatial-card-accent-bar';
-    card.appendChild(accentBar);
-
-    // Left and Right connection ports
-    const portLeft = document.createElement('div');
-    portLeft.className = 'spatial-card-port port-left';
-    portLeft.title = 'Click to connect';
-    portLeft.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.constellationManager) {
-        if (this.constellationManager.isConnectingMode) {
-          const sourceId = this.constellationManager.sourceNodeId;
-          if (sourceId && sourceId !== node.id) {
-            this.constellationManager.addConnection(sourceId, node.id);
-            this.constellationManager.cancelConnecting();
-          }
-        } else {
-          this.constellationManager.startConnecting(node.id);
-        }
-      }
-    });
-
-    const portRight = document.createElement('div');
-    portRight.className = 'spatial-card-port port-right';
-    portRight.title = 'Click to connect';
-    portRight.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.constellationManager) {
-        if (this.constellationManager.isConnectingMode) {
-          const sourceId = this.constellationManager.sourceNodeId;
-          if (sourceId && sourceId !== node.id) {
-            this.constellationManager.addConnection(sourceId, node.id);
-            this.constellationManager.cancelConnecting();
-          }
-        } else {
-          this.constellationManager.startConnecting(node.id);
-        }
-      }
-    });
-
-    card.appendChild(portLeft);
-    card.appendChild(portRight);
-
-    // Header Bar
-    const header = document.createElement('div');
-    header.className = 'spatial-card-header';
-
-    // Dragging from card header
-    header.addEventListener('mousedown', (e) => {
-      if (e.button === 0) {
-        e.stopPropagation();
-        this.isDragging = true;
-        this.startDragNode(node.id, e);
-      }
-    });
-
-    const dot = document.createElement('div');
-    dot.className = 'spatial-card-dot';
-
-    const titleInput = document.createElement('input');
-    titleInput.className = 'spatial-card-title';
-    titleInput.value = node.title || 'Untitled Note';
-    titleInput.placeholder = 'Note Title...';
-
-    titleInput.addEventListener('mousedown', (e) => e.stopPropagation());
-    titleInput.addEventListener('click', (e) => e.stopPropagation());
-    titleInput.addEventListener('input', (e) => {
-      this.updateNodeProperties(node.id, { title: e.target.value });
-    });
-
-    const actions = document.createElement('div');
-    actions.className = 'spatial-card-actions';
-
-    const bmBtn = document.createElement('button');
-    bmBtn.className = `spatial-card-btn ${node.isBookmarked ? 'active' : ''}`;
-    bmBtn.innerHTML = node.isBookmarked ? '★' : '☆';
-    bmBtn.title = 'Toggle Bookmark';
-    bmBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.updateNodeProperties(node.id, { isBookmarked: !node.isBookmarked });
-    });
-
-    const expandBtn = document.createElement('button');
-    expandBtn.className = 'spatial-card-btn';
-    expandBtn.innerHTML = '⤢';
-    expandBtn.title = 'Open Full Drawer';
-    expandBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.markdownModal) this.markdownModal.open(node.id);
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'spatial-card-btn';
-    delBtn.innerHTML = '×';
-    delBtn.title = 'Delete Node';
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.deleteNode(node.id);
-    });
-
-    actions.appendChild(bmBtn);
-    actions.appendChild(expandBtn);
-    actions.appendChild(delBtn);
-
-    header.appendChild(dot);
-    header.appendChild(titleInput);
-    header.appendChild(actions);
-    card.appendChild(header);
-
-    // Body
-    const body = document.createElement('div');
-    body.className = 'spatial-card-body';
-    body.innerHTML = this.renderCardBodyHTML(node.content || '');
-
-    body.addEventListener('mousedown', (e) => e.stopPropagation());
-    body.addEventListener('wheel', (e) => e.stopPropagation());
-
-    body.querySelectorAll('.spatial-card-checkbox').forEach((cb) => {
-      cb.addEventListener('change', (e) => {
-        e.stopPropagation();
-        const targetIdx = parseInt(cb.dataset.idx, 10);
-        this.toggleMarkdownCheckbox(node.id, targetIdx, cb.checked);
-      });
-    });
-
-    card.appendChild(body);
-
-    // Footer Bar
-    const footer = document.createElement('div');
-    footer.className = 'spatial-card-footer';
-
-    const wordCount = (node.content || '').split(/\s+/).filter(Boolean).length;
-    const infoText = document.createElement('span');
-    infoText.textContent = `${wordCount} ${wordCount === 1 ? 'word' : 'words'}`;
-
-    const connectBtn = document.createElement('button');
-    connectBtn.className = 'spatial-card-connect-btn';
-    connectBtn.textContent = '+ Connect';
-    connectBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.constellationManager) {
-        if (this.constellationManager.isConnectingMode) {
-          const sourceId = this.constellationManager.sourceNodeId;
-          if (sourceId && sourceId !== node.id) {
-            this.constellationManager.addConnection(sourceId, node.id);
-            this.constellationManager.cancelConnecting();
-          }
-        } else {
-          this.constellationManager.startConnecting(node.id);
-        }
-      }
-    });
-
-    footer.appendChild(infoText);
-    footer.appendChild(connectBtn);
-    card.appendChild(footer);
-
-    return card;
-  }
-
-  // BUILD HTML SPINNING 3D LOADER ELEMENT (Separating 3D Loader Rings from Text Label)
+  // BUILD HTML SPINNING 3D KINETIC ORBITER ELEMENT
   buildSpinning3DLoaderElement(node) {
     const wrapper = document.createElement('div');
-    wrapper.className = `node-wrapper ${this.viewMode === 'cards' ? 'view-mode-card' : 'view-mode-sphere'}`;
+    wrapper.className = 'node-wrapper view-mode-sphere';
     wrapper.dataset.id = node.id;
 
     const thingContainer = document.createElement('div');
@@ -434,7 +163,6 @@ export class NodeManager {
     if (node.color && node.color !== 'default') {
       thingContainer.classList.add(`color-${node.color}`);
     }
-
 
     const ring1 = document.createElement('div');
     ring1.className = 'ring ring--1';
@@ -457,13 +185,36 @@ export class NodeManager {
     wrapper.appendChild(thingContainer);
     wrapper.appendChild(titleLabel);
 
-    const spatialCard = this.buildSpatialCardElement(node);
-    wrapper.appendChild(spatialCard);
+    // Hover link highlighting
+    wrapper.addEventListener('mouseenter', () => {
+      if (this.constellationManager) {
+        this.constellationManager.highlightConnectionsForNode(node.id);
+      }
+    });
+
+    wrapper.addEventListener('mouseleave', () => {
+      if (this.constellationManager) {
+        this.constellationManager.clearHighlight();
+      }
+    });
+
+    // Right Click Context Menu
+    wrapper.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.constellationManager) {
+        this.constellationManager.clearHighlight();
+      }
+      this.openContextMenu(node.id, e.clientX, e.clientY);
+    });
+
 
     let clickStartX = 0;
     let clickStartY = 0;
 
     wrapper.addEventListener('mousedown', (e) => {
+      this.closeContextMenu();
+
       if (e.button === 1) { // Middle Mouse Wheel Click
         e.preventDefault();
         e.stopPropagation();
@@ -473,6 +224,7 @@ export class NodeManager {
             const sourceId = this.constellationManager.sourceNodeId;
             if (sourceId && sourceId !== node.id) {
               this.constellationManager.addConnection(sourceId, node.id);
+              if (this.audioManager) this.audioManager.playConnectChord();
               this.constellationManager.cancelConnecting();
             }
           } else {
@@ -488,6 +240,7 @@ export class NodeManager {
         if (this.constellationManager && this.constellationManager.isConnectingMode) {
           if (this.constellationManager.sourceNodeId !== node.id) {
             this.constellationManager.addConnection(this.constellationManager.sourceNodeId, node.id);
+            if (this.audioManager) this.audioManager.playConnectChord();
             this.constellationManager.cancelConnecting();
           }
           return;
@@ -510,6 +263,7 @@ export class NodeManager {
             const sourceId = this.constellationManager.sourceNodeId;
             if (sourceId && sourceId !== node.id) {
               this.constellationManager.addConnection(sourceId, node.id);
+              if (this.audioManager) this.audioManager.playConnectChord();
               this.constellationManager.cancelConnecting();
             }
           } else {
@@ -518,7 +272,6 @@ export class NodeManager {
         }
       }
     });
-
 
     // Touch Events for Mobile Screen Dragging & Tapping
     wrapper.addEventListener('touchstart', (e) => {
@@ -557,42 +310,12 @@ export class NodeManager {
     return wrapper;
   }
 
-  updateCardBackingGeometry(nodeId) {
-    const cssObj = this.cssLabels.get(nodeId);
-    const meshGroup = this.meshObjects.get(nodeId);
-    if (!cssObj || !meshGroup) return;
-
-    const cardEl = cssObj.element.querySelector('.spatial-card');
-    if (!cardEl) return;
-
-    const cardWidth = cardEl.offsetWidth > 0 ? cardEl.offsetWidth : 300;
-    const cardHeight = cardEl.offsetHeight > 0 ? cardEl.offsetHeight : 140;
-
-    let cardBackingMesh = meshGroup.getObjectByName('cardBackingMesh');
-    if (!cardBackingMesh) return;
-
-    if (cardBackingMesh.userData.currentHeight !== cardHeight || cardBackingMesh.userData.currentWidth !== cardWidth) {
-      cardBackingMesh.userData.currentWidth = cardWidth;
-      cardBackingMesh.userData.currentHeight = cardHeight;
-
-      if (cardBackingMesh.geometry) cardBackingMesh.geometry.dispose();
-
-      cardBackingMesh.geometry = createRoundedBoxGeometry(cardWidth, cardHeight, 10, 14);
-
-      const cardEdgesMesh = cardBackingMesh.getObjectByName('cardEdgesMesh');
-      if (cardEdgesMesh) {
-        if (cardEdgesMesh.geometry) cardEdgesMesh.geometry.dispose();
-        cardEdgesMesh.geometry = new THREE.EdgesGeometry(cardBackingMesh.geometry);
-      }
-    }
-  }
 
   buildNodeMesh(node) {
     const group = new THREE.Group();
     group.position.set(node.position.x, node.position.y, node.position.z);
     group.userData = { id: node.id };
 
-    const effectiveRadius = this.getEffectiveRadius(node);
     const colorHex = COLOR_HEX_MAP[node.color || 'default'] || 0xffffff;
 
     // 3D WebGL Glowing Core Sphere Mesh (Color-accented center nucleus)
@@ -620,51 +343,13 @@ export class NodeManager {
     haloSprite.scale.set(40, 40, 1);
     group.add(haloSprite);
 
-
-    // Invisible sphere hit target for raycasting
-    const hitGeo = new THREE.SphereGeometry(effectiveRadius * 1.4, 12, 12);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-    const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+    // Invisible sphere hit target for raycasting (reusing shared hit geo/mat)
+    const hitMesh = new THREE.Mesh(SHARED_HIT_GEO, SHARED_HIT_MAT);
     hitMesh.userData = { id: node.id };
     group.add(hitMesh);
 
-    // 3D WebGL 10px Z-depth Backing Slab matching Card color surface & 14px rounded corners
-    const initialWidth = 300;
-    const initialHeight = 220;
-    const cardBackingGeo = createRoundedBoxGeometry(initialWidth, initialHeight, 10, 14);
-    const cardBackingMat = new THREE.MeshStandardMaterial({
-      color: 0x1e1e28,
-      roughness: 0.3,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.95
-    });
-    const cardBackingMesh = new THREE.Mesh(cardBackingGeo, cardBackingMat);
-    cardBackingMesh.name = 'cardBackingMesh';
-    cardBackingMesh.position.set(0, 0, -6);
-    cardBackingMesh.userData = { currentWidth: initialWidth, currentHeight: initialHeight };
-
-    const edgesGeo = new THREE.EdgesGeometry(cardBackingGeo);
-    const edgesMat = new THREE.LineBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.6
-    });
-    const cardEdgesMesh = new THREE.LineSegments(edgesGeo, edgesMat);
-    cardEdgesMesh.name = 'cardEdgesMesh';
-    cardBackingMesh.add(cardEdgesMesh);
-
-    group.add(cardBackingMesh);
-
-    const isSphere = this.viewMode === 'spheres';
-    coreMesh.visible = isSphere;
-    haloSprite.visible = isSphere;
-    cardBackingMesh.visible = !isSphere;
-
     return group;
   }
-
-
 
   startDragNode(id, e) {
     this.selectNode(id);
@@ -672,11 +357,6 @@ export class NodeManager {
     this.draggedNodeId = id;
     this.sceneManager.controls.enabled = false;
 
-    const cssObj = this.cssLabels.get(id);
-    if (cssObj && cssObj.element) {
-      const card = cssObj.element.querySelector('.spatial-card');
-      if (card) card.classList.add('dragging');
-    }
 
     const camera = this.sceneManager.camera;
     const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
@@ -831,12 +511,15 @@ export class NodeManager {
 
           if (meshGroup) meshGroup.position.copy(currentPos);
           if (cssObj) cssObj.position.copy(currentPos);
-          
-          if (this.constellationManager) {
-            this.constellationManager.updateConnectionsForNode(node.id);
-          }
         }
       });
+
+      // Update all connection curves once per frame (O(M) instead of O(N*M))
+      if (this.constellationManager) {
+        this.constellationManager.connections.forEach((_, connId) => {
+          this.constellationManager.updateConnectionMesh(connId);
+        });
+      }
 
       if (progress < 1) {
         requestAnimationFrame(animStep);
@@ -852,6 +535,7 @@ export class NodeManager {
   }
 
 
+
   updateNodeProperties(id, props) {
     const node = this.nodes.get(id);
     if (!node) return;
@@ -861,39 +545,17 @@ export class NodeManager {
     const cssObj = this.cssLabels.get(id);
     if (cssObj) {
       const label = cssObj.element.querySelector('.thing-title-label');
-      if (label) label.textContent = node.title;
-
-      const cardTitleInput = cssObj.element.querySelector('.spatial-card-title');
-      if (cardTitleInput && props.title !== undefined && cardTitleInput.value !== props.title) {
-        cardTitleInput.value = props.title;
+      if (label && props.title !== undefined) {
+        label.textContent = node.title;
       }
 
-      const cardBody = cssObj.element.querySelector('.spatial-card-body');
-      if (cardBody && props.content !== undefined) {
-        cardBody.innerHTML = this.renderCardBodyHTML(node.content || '');
-        cardBody.querySelectorAll('.spatial-card-checkbox').forEach((cb) => {
-          cb.addEventListener('change', (e) => {
-            e.stopPropagation();
-            const targetIdx = parseInt(cb.dataset.idx, 10);
-            this.toggleMarkdownCheckbox(id, targetIdx, cb.checked);
-          });
-        });
-      }
-
-      const cardBmBtn = cssObj.element.querySelector('.spatial-card-actions .spatial-card-btn');
-      if (cardBmBtn && props.isBookmarked !== undefined) {
-        cardBmBtn.innerHTML = node.isBookmarked ? '★' : '☆';
-        cardBmBtn.classList.toggle('active', !!node.isBookmarked);
-      }
-
-      const cardEl = cssObj.element.querySelector('.spatial-card');
-      if (cardEl && props.color !== undefined) {
-        cardEl.className = `spatial-card ${node.color && node.color !== 'default' ? 'color-' + node.color : ''}`;
-        if (this.selectedNodeId === id) cardEl.classList.add('selected');
+      const thingEl = cssObj.element.querySelector('.thing');
+      if (thingEl && props.color !== undefined) {
+        thingEl.className = `thing ${node.color && node.color !== 'default' ? 'color-' + node.color : ''}`;
       }
     }
 
-    // Update 3D WebGL Center Core Sphere & Halo Sprite Color
+    // Update 3D WebGL Center Core Sphere & Halo Shine Sprite Color
     const meshGroup = this.meshObjects.get(id);
     if (meshGroup) {
       const colorHex = COLOR_HEX_MAP[node.color || 'default'] || 0xffffff;
@@ -901,16 +563,13 @@ export class NodeManager {
         if (child.name === 'coreMesh' && child.material) {
           child.material.color.setHex(colorHex);
         }
-        if (child.name === 'cardBackingMesh') {
-          child.children.forEach(edge => {
-            if (edge.name === 'cardEdgesMesh' && edge.material) {
-              edge.material.color.setHex(colorHex);
-            }
-          });
+        if (child.name === 'haloSprite' && child.material) {
+          child.material.color.setHex(colorHex);
         }
       });
-      this.updateCardBackingGeometry(id);
     }
+
+
 
     // Update live active markdown modal if this node is currently open!
     if (this.markdownModal && this.markdownModal.activeNodeId === id) {
@@ -998,40 +657,46 @@ export class NodeManager {
     });
   }
 
-  initRenderLoop() {
-    const targetPos = new THREE.Vector3();
+  // Unified master loop update (Frustum Culling + Distance LOD + Zero Layout Reflows)
+  update(camera, frustum, camPos) {
+    const isCards = this.viewMode === 'cards';
+    const maxLODDist = isCards ? 3600 : 2600;
+    const dummy = this.dummyTarget;
 
-    const updateTick = () => {
-      requestAnimationFrame(updateTick);
+    this.nodes.forEach((node, id) => {
+      const cssObj = this.cssLabels.get(id);
+      const meshGroup = this.meshObjects.get(id);
+      if (!cssObj) return;
 
-      const camera = this.sceneManager.camera;
+      const nodePos = meshGroup ? meshGroup.position : cssObj.position;
+      const inFrustum = frustum ? frustum.containsPoint(nodePos) : true;
+      const dist = camPos ? camPos.distanceTo(nodePos) : 0;
 
-      this.nodes.forEach((node, id) => {
-        const cssObj = this.cssLabels.get(id);
-        const meshGroup = this.meshObjects.get(id);
+      if (!inFrustum || dist > maxLODDist) {
+        if (cssObj.element.style.display !== 'none') {
+          cssObj.element.style.display = 'none';
+        }
+      } else {
+        if (cssObj.element.style.display !== 'block') {
+          cssObj.element.style.display = 'block';
+        }
 
-        if (cssObj) {
-          if (this.viewMode === 'cards') {
-            // Stand 100% vertically upright, rotate only on horizontal Y-axis to face camera
-            targetPos.set(camera.position.x, cssObj.position.y, camera.position.z);
-            cssObj.lookAt(targetPos);
-
-            if (meshGroup) {
-              meshGroup.quaternion.copy(cssObj.quaternion);
-              this.updateCardBackingGeometry(id);
-            }
-          } else {
-            cssObj.quaternion.copy(camera.quaternion);
-            if (meshGroup) {
-              meshGroup.quaternion.identity();
-            }
+        if (isCards) {
+          dummy.set(camera.position.x, cssObj.position.y, camera.position.z);
+          cssObj.lookAt(dummy);
+          if (meshGroup) {
+            meshGroup.quaternion.copy(cssObj.quaternion);
+          }
+        } else {
+          cssObj.quaternion.copy(camera.quaternion);
+          if (meshGroup) {
+            meshGroup.quaternion.identity();
           }
         }
-      });
-    };
-
-    requestAnimationFrame(updateTick);
+      }
+    });
   }
+
 
   initInteractionListeners() {
     const canvasEl = this.sceneManager.renderer.domElement;
@@ -1148,9 +813,168 @@ export class NodeManager {
       }
     };
 
+    const onDblClick = (e) => {
+      const intersects = getRaycastHits(e);
+      const id = getHitNodeId(intersects);
+      if (!id) {
+        const rect = canvasEl.getBoundingClientRect();
+        this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.mouse, this.sceneManager.camera);
+
+        const camera = this.sceneManager.camera;
+        const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, this.sceneManager.controls.target);
+        const intersect = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(plane, intersect)) {
+          const newNode = this.createNode({
+            position: { x: intersect.x, y: intersect.y, z: intersect.z },
+            title: 'New Note'
+          });
+          if (this.markdownModal) this.markdownModal.open(newNode.id);
+        }
+      }
+    };
+
     canvasEl.addEventListener('mousedown', onMouseDown);
+    canvasEl.addEventListener('dblclick', onDblClick);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+  }
+
+  initContextMenuListeners() {
+    this.contextMenuEl = document.getElementById('node-context-menu');
+    this.activeContextNodeId = null;
+
+    document.addEventListener('click', (e) => {
+      if (this.contextMenuEl && !this.contextMenuEl.contains(e.target)) {
+        this.closeContextMenu();
+      }
+    });
+
+    document.getElementById('ctx-open')?.addEventListener('click', () => {
+      if (this.activeContextNodeId && this.markdownModal) {
+        this.markdownModal.open(this.activeContextNodeId);
+      }
+      this.closeContextMenu();
+    });
+
+    document.getElementById('ctx-connect')?.addEventListener('click', () => {
+      if (this.activeContextNodeId && this.constellationManager) {
+        this.constellationManager.startConnecting(this.activeContextNodeId);
+      }
+      this.closeContextMenu();
+    });
+
+    document.getElementById('ctx-focus')?.addEventListener('click', () => {
+      if (this.activeContextNodeId) {
+        this.focusNode(this.activeContextNodeId);
+      }
+      this.closeContextMenu();
+    });
+
+    document.getElementById('ctx-bookmark')?.addEventListener('click', () => {
+      if (this.activeContextNodeId) {
+        const node = this.nodes.get(this.activeContextNodeId);
+        if (node) {
+          node.isBookmarked = !node.isBookmarked;
+          if (this.onStateChanged) this.onStateChanged();
+        }
+      }
+      this.closeContextMenu();
+    });
+
+    this.contextMenuEl?.querySelectorAll('.ctx-color-dot').forEach(dot => {
+      dot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const color = dot.dataset.color;
+        if (this.activeContextNodeId && color) {
+          this.updateNodeProperties(this.activeContextNodeId, { color });
+          if (this.onStateChanged) this.onStateChanged();
+        }
+        this.closeContextMenu();
+      });
+    });
+
+    document.getElementById('ctx-delete')?.addEventListener('click', () => {
+      if (this.activeContextNodeId) {
+        this.deleteNode(this.activeContextNodeId);
+        if (this.markdownModal && this.markdownModal.activeNodeId === this.activeContextNodeId) {
+          this.markdownModal.close();
+        }
+      }
+      this.closeContextMenu();
+    });
+
+    document.getElementById('btn-clear-tag-filter')?.addEventListener('click', () => {
+      this.clearTagFilter();
+    });
+  }
+
+  openContextMenu(nodeId, x, y) {
+    if (!this.contextMenuEl) return;
+    this.activeContextNodeId = nodeId;
+
+    const menuW = 200;
+    const menuH = 220;
+    const clampedX = Math.min(x, window.innerWidth - menuW - 10);
+    const clampedY = Math.min(y, window.innerHeight - menuH - 10);
+
+    this.contextMenuEl.style.left = `${clampedX}px`;
+    this.contextMenuEl.style.top = `${clampedY}px`;
+    this.contextMenuEl.classList.remove('hidden');
+  }
+
+  closeContextMenu() {
+    if (this.contextMenuEl) {
+      this.contextMenuEl.classList.add('hidden');
+      this.activeContextNodeId = null;
+    }
+    if (this.constellationManager) {
+      this.constellationManager.clearHighlight();
+    }
+  }
+
+
+  filterByTag(tag) {
+    this.activeFilterTag = tag;
+    const hud = document.getElementById('tag-filter-hud');
+    const label = document.getElementById('tag-filter-label');
+    if (hud && label) {
+      label.textContent = `Filtering by ${tag}`;
+      hud.classList.remove('hidden');
+    }
+
+    this.nodes.forEach(node => {
+      const hasTag = (node.content || '').includes(tag);
+      const cssObj = this.cssLabels.get(node.id);
+      const mesh = this.meshObjects.get(node.id);
+      if (cssObj && cssObj.element) {
+        cssObj.element.style.opacity = hasTag ? '1' : '0.15';
+        cssObj.element.style.filter = hasTag ? 'none' : 'grayscale(100%)';
+      }
+      if (mesh) {
+        mesh.visible = hasTag;
+      }
+    });
+  }
+
+  clearTagFilter() {
+    this.activeFilterTag = null;
+    const hud = document.getElementById('tag-filter-hud');
+    if (hud) hud.classList.add('hidden');
+
+    this.nodes.forEach(node => {
+      const cssObj = this.cssLabels.get(node.id);
+      const mesh = this.meshObjects.get(node.id);
+      if (cssObj && cssObj.element) {
+        cssObj.element.style.opacity = '1';
+        cssObj.element.style.filter = 'none';
+      }
+      if (mesh) {
+        mesh.visible = true;
+      }
+    });
   }
 
   clearAll() {
@@ -1173,3 +997,4 @@ export class NodeManager {
     return Array.from(this.nodes.values());
   }
 }
+
