@@ -2,7 +2,7 @@
 
 3D Spatial Knowledge Graph & Interactive Markdown Note-Taking Workspace built with **Three.js WebGL**, **CSS3DRenderer**, and **Vanilla JS**.
 
-![https://the-abra.github.io/nodenote/](https://the-abra.github.io/nodenote/)
+https://the-abra.github.io/nodenote/
 
 ![3D Mind Universe](https://img.shields.io/badge/Three.js-WebGL%20%2B%20CSS3D-blueviolet?style=for-the-badge&logo=three.js)
 ![Vite](https://img.shields.io/badge/Vite-6.4.3-646CFF?style=for-the-badge&logo=vite)
