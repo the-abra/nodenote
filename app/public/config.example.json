@@ -1,0 +1,4 @@
+{
+  "apiUrl": "https://your-nodenote-subdomain.infinityfreeapp.com/api.php",
+  "note": "Copy this file to app/public/config.json (gitignored) or configure the URL in Account & Sync. Excluded from the publish branch."
+}

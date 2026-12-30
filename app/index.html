@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#03060b">
+  <meta name="description" content="Connect your notes inside a 3D star map with Nodenote.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Nodenote">
+  <title>Nodenote — Mind Atlas</title>
+  <link rel="icon" type="image/svg+xml" href="./orbit.svg">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="/src/styles/base.css">
+</head>
+<body>
+  <main id="canvas-container" data-i18n-aria-label="app.canvasLabel" aria-label="3D note map">
+    <div id="webgl-container"></div>
+    <div id="css3d-container" role="group" data-i18n-aria-label="app.notesLabel" aria-label="Notes"></div>
+    <div class="empty hidden" id="empty-universe">
+      <button data-action="create" class="empty-create" data-i18n-aria-label="app.emptyTitle" aria-label="Add your first note"><i data-icon="add"></i></button>
+      <h1 data-i18n="app.emptyTitle">Add your first note</h1>
+      <p data-i18n="app.emptyHint">Double-click the space or drop a file here.</p>
+    </div>
+  </main>
+
+  <header class="mast">
+    <button class="brand" data-action="home" data-i18n-title="app.brandHome" title="Center map">
+      <img width="43" height="43" src="./orbit.svg" alt="">
+      <span>Nodenote</span>
+    </button>
+
+    <div class="search-input-wrapper" role="search">
+      <button class="search-mobile icon-btn" data-i18n-aria-label="app.searchOpen" data-action="search"><i data-icon="search"></i></button>
+      <div class="search-field">
+        <i data-icon="search"></i>
+        <input id="universe-search-input" type="search" data-i18n-placeholder="app.searchPlaceholder" data-i18n-aria-label="app.searchAria" role="combobox" aria-controls="search-results-list" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+        <kbd class="search-key">Ctrl K</kbd>
+        <button class="icon-btn search-close" data-action="closeSearch" data-i18n-aria-label="app.searchClose"><i data-icon="close"></i></button>
+      </div>
+      <div class="panel hidden" id="search-results-list" role="listbox" data-i18n-aria-label="app.searchResults"></div>
+    </div>
+
+    <div class="mast-tools">
+      <button class="account-btn" id="btn-account" data-action="account" data-i18n-title="menu.account" data-i18n-aria-label="menu.account"><i data-icon="user"></i><span data-i18n="sync.statusGuest">Guest</span></button>
+      <button class="icon-btn" id="bookmarks-bar" data-panel="index-panel" data-pins data-i18n-title="app.bookmarks" data-i18n-aria-label="app.bookmarks"><i data-icon="bookmark"></i></button>
+      <button class="icon-btn" id="fullscreen" data-action="fullscreen" data-i18n-title="app.fullscreen" data-i18n-aria-label="app.fullscreen"><i data-icon="expand"></i></button>
+      <span class="rule"></span>
+      <button class="menu-btn" data-panel="main-menu" data-i18n-aria-label="app.menu"><i data-icon="menu"></i><span data-i18n="app.menu">Menu</span></button>
+    </div>
+  </header>
+
+  <section class="universe-info" data-i18n-aria-label="app.activeUniverse">
+    <button class="universe-name" data-panel="space-panel"><span id="space-name">Mind Atlas</span><i data-icon="down"></i></button>
+    <button class="census" id="btn-analytics" data-action="analytics" data-i18n-title="app.analyticsTitle">
+      <span><b id="header-node-count">0</b> <span data-i18n="app.noteCountLabel">notes</span></span><span class="dot"></span><span><b id="header-link-count">0</b> <span data-i18n="app.linkCountLabel">links</span></span>
+    </button>
+    <button class="filter hidden" id="tag-filter-hud" data-action="clearFilter" data-i18n-aria-label="app.clearFilter"><span id="tag-filter-label"></span><i data-icon="close"></i></button>
+  </section>
+
+  <nav class="flight" data-i18n-aria-label="app.cameraAria">
+    <div class="zoom-controls">
+      <button class="icon-btn" data-action="zoomIn" data-i18n-title="app.zoomIn" data-i18n-aria-label="app.zoomInAria"><i data-icon="add"></i></button>
+      <button id="zoom-value" data-action="home" data-i18n-title="app.resetView">100%</button>
+      <button class="icon-btn" data-action="zoomOut" data-i18n-title="app.zoomOut" data-i18n-aria-label="app.zoomOutAria"><i data-icon="minus"></i></button>
+    </div>
+    <button class="icon-btn recenter" data-action="home" data-i18n-title="app.recenterTitle" data-i18n-aria-label="app.recenter"><i data-icon="target"></i></button>
+  </nav>
+
+  <nav class="dock" data-i18n-aria-label="app.dockAria">
+    <svg aria-hidden="true" class="dock-shape" viewBox="0 0 448 76" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#202026" stop-opacity=".91"/><stop offset="1" stop-color="#0d0d12" stop-opacity=".97"/></linearGradient>
+        <linearGradient id="trim"><stop stop-color="#fff" stop-opacity=".20"/><stop offset=".33" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity=".65"/><stop offset=".67" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity=".20"/></linearGradient>
+      </defs>
+      <path d="M32 1H160C180 1 180 12 191 25C208 46 240 46 257 25C268 12 268 1 288 1H416Q447 1 447 32V44Q447 75 416 75H32Q1 75 1 44V32Q1 1 32 1Z" fill="url(#hull)" stroke="url(#trim)"/>
+      <path d="M91 24V52M357 24V52" stroke="#fff" opacity=".14"/>
+    </svg>
+    <button class="dock-btn" data-panel="index-panel" id="btn-notes"><i data-icon="notes"></i><span data-i18n="app.dockNotes">Notes</span></button>
+    <button class="dock-btn" data-action="connect" id="btn-connect" aria-pressed="false"><i data-icon="link"></i><span data-i18n="app.dockConnect">Connect</span></button>
+    <button class="dock-btn create" data-action="create" id="btn-add-node" data-i18n-title="app.dockNewNoteTitle"><span class="knob"><i data-icon="add"></i></span><span data-i18n="app.dockNewNote">New note</span></button>
+    <button class="dock-btn" data-panel="layout-panel" id="btn-auto-organize"><i data-icon="orbit"></i><span data-i18n="app.dockLayout">Layout</span></button>
+    <button class="dock-btn" data-panel="view-panel" id="btn-view"><i data-icon="view"></i><span data-i18n="app.dockView">View</span></button>
+  </nav>
+
+  <section id="media-player-wrapper" class="player paused" data-i18n-aria-label="app.musicAria">
+    <button class="play-button" id="media-btn-play" data-i18n-aria-label="app.play" data-i18n-title="app.play"><i data-icon="play"></i></button>
+    <button class="track" data-panel="media-panel" data-i18n-title="app.musicSettings" data-i18n-aria-label="app.musicSettings"><span class="track-info">Fortress of Lies</span><span class="waveform" aria-hidden="true"></span></button>
+    <button class="icon-btn volume-button" data-panel="media-panel" data-i18n-aria-label="app.volumeSettings"><i data-icon="volume"></i></button>
+  </section>
+
+  <button id="minimap-wrapper" class="radar" data-i18n-aria-label="app.minimap" data-i18n-title="app.minimapTitle"><canvas id="minimap-canvas" width="300" height="300"></canvas></button>
+  <div id="connection-banner" class="banner hidden" role="status"><i data-icon="link"></i><span id="banner-text"></span><button id="btn-cancel-connection" data-action="cancelConnect" data-i18n="app.cancel">Cancel</button></div>
+  <button id="undo-layout" class="banner hidden" data-action="undoLayout"><i data-icon="back"></i><span data-i18n="app.undoLayout">Restore previous layout</span></button>
+  <button class="exit-focus hidden" data-action="focusMode"><i data-icon="eye"></i><span data-i18n="app.exitFocus">Show tools</span></button>
+  <div id="toast-container" role="status" aria-live="polite"></div>
+  <div class="storage-warning hidden" role="alert"></div>
+  <nav id="reading-path" data-i18n-aria-label="app.readingPathAria"><div id="path-list"></div><button class="icon-btn" data-action="connect" data-i18n-title="app.connectThisNote" data-i18n-aria-label="app.connectThisNote"><i data-icon="link"></i></button></nav>
+
+  <section class="panel hidden" id="space-panel" data-i18n-aria-label="space.heading">
+    <h2 data-i18n="space.heading">Universes</h2>
+    <button class="row" data-action="personal" data-space="personal"><i data-icon="globe"></i><span><span data-i18n="app.spacePersonal">My Universe</span><small data-i18n="app.spacePersonalSub">Personal notes</small></span><i data-icon="check"></i></button>
+    <button class="row" data-action="sample" data-space="sample"><i data-icon="orbit"></i><span><span data-i18n="app.spaceSample">Mind Atlas</span><small data-i18n="app.spaceSampleSub">Example universe</small></span><i data-icon="check"></i></button>
+    <div class="panel-divider"></div>
+    <button class="row" data-action="resetSample" id="reset-sample"><i data-icon="back"></i><span data-i18n="space.resetSample">Reset example</span></button>
+  </section>
+
+  <section class="panel hidden" id="main-menu" data-i18n-aria-label="app.menu">
+    <h2 data-i18n="menu.workspace">Workspace</h2>
+    <button class="row" data-action="account"><i data-icon="cloud"></i><span data-i18n="menu.account">Account &amp; sync</span></button>
+    <div class="lang-row"><span data-i18n="menu.language">Language</span><div class="segments"><button data-lang="tr">TR</button><button data-lang="en">EN</button></div></div>
+    <div class="panel-divider"></div>
+    <button class="row" data-action="analytics"><i data-icon="analytics"></i><span data-i18n="menu.analytics">Statistics</span></button>
+    <button class="row" data-action="focusMode"><i data-icon="eye"></i><span data-i18n="menu.focusMode">Focus mode</span><kbd>H</kbd></button>
+    <button class="row" id="btn-start-tour" data-action="guide"><i data-icon="compass"></i><span data-i18n="menu.tour">Quick tour</span></button>
+    <button class="row" data-action="shortcuts"><i data-icon="keyboard"></i><span data-i18n="menu.shortcuts">Shortcuts</span><kbd>?</kbd></button>
+    <div class="panel-divider"></div>
+    <button class="row" data-action="import"><i data-icon="import"></i><span data-i18n="menu.import">Import</span></button>
+    <button class="row" data-panel="export-panel"><i data-icon="export"></i><span data-i18n="menu.export">Export</span><i data-icon="right"></i></button>
+    <button class="row danger" data-action="clear" id="btn-clean-universe"><i data-icon="delete"></i><span data-i18n="menu.clearUniverse">Clear universe</span></button>
+    <div class="panel-caption" id="storage-status"><i data-icon="disk"></i><span data-i18n="menu.storageLocal">Saved in this browser</span></div>
+  </section>
+
+  <section class="panel hidden" id="export-panel" data-i18n-aria-label="export.heading">
+    <button class="row back" data-panel="main-menu"><i data-icon="back"></i><span data-i18n="export.heading">Export</span></button>
+    <button class="row" data-action="json" id="btn-export-quick"><i data-icon="graph"></i><span>JSON<small data-i18n="export.jsonSub">Notes, links and media</small></span></button>
+    <button class="row" data-action="md" id="btn-export-md"><i data-icon="note"></i><span>Markdown<small data-i18n="export.mdSub">Single file with wiki links</small></span></button>
+    <button class="row" data-action="html"><i data-icon="code"></i><span>HTML<small data-i18n="export.htmlSub">Readable snapshot</small></span></button>
+  </section>
+
+  <section class="panel dock-panel hidden" id="layout-panel" data-i18n-aria-label="app.dockLayout">
+    <h2 data-i18n="layout.heading">Arrange notes</h2>
+    <div class="layouts">
+      <button data-layout="sphere"><i data-icon="globe"></i><span data-i18n="layout.sphere">Sphere</span></button>
+      <button data-layout="tree"><i data-icon="tree"></i><span data-i18n="layout.tree">Tree</span></button>
+      <button data-layout="clusters"><i data-icon="orbit"></i><span data-i18n="layout.clusters">Orbit</span></button>
+      <button data-layout="force"><i data-icon="graph"></i><span data-i18n="layout.force">Network</span></button>
+    </div>
+    <button class="row" data-action="undoLayout" disabled><i data-icon="back"></i><span data-i18n="app.undoLayout">Restore previous layout</span></button>
+  </section>
+
+  <section class="panel dock-panel hidden" id="view-panel" data-i18n-aria-label="view.heading">
+    <h2 data-i18n="view.heading">View</h2>
+    <div class="segments">
+      <button data-sky="milky" data-i18n="view.skyMilky">Milky Way</button>
+      <button data-sky="cirrus" data-i18n="view.skyCirrus">Nebula</button>
+      <button data-sky="void" data-i18n="view.skyVoid">Void</button>
+    </div>
+    <label class="row"><span data-i18n="view.labels">Note labels</span><input type="checkbox" role="switch" data-pref="labels" checked></label>
+    <label class="row"><span data-i18n="view.links">Links</span><input type="checkbox" role="switch" data-pref="links" checked></label>
+    <label class="row"><span data-i18n="view.radar">Minimap</span><input type="checkbox" role="switch" data-pref="radar" checked></label>
+    <label class="row"><span data-i18n="view.motion">Motion</span><input type="checkbox" role="switch" data-pref="motion" checked></label>
+    <label class="row"><span data-i18n="view.spin">Auto-rotate</span><input type="checkbox" role="switch" data-pref="spin"></label>
+    <button class="row" data-action="focusMode"><i data-icon="eye"></i><span data-i18n="menu.focusMode">Focus mode</span><kbd>H</kbd></button>
+  </section>
+
+  <aside class="panel hidden" id="index-panel" data-i18n-aria-label="index.heading">
+    <div class="panel-head"><h2 data-i18n="index.heading">Note index</h2><button class="icon-btn" data-action="closePanel" data-i18n-aria-label="index.close"><i data-icon="close"></i></button></div>
+    <div class="segments"><button data-list="all" data-i18n="index.all">All</button><button data-list="pinned" data-i18n="index.pinned">Pinned</button><button data-list="tags" data-i18n="index.tags">Tags</button></div>
+    <div id="bookmarks-list"></div>
+  </aside>
+
+  <section class="panel hidden" id="media-panel" data-i18n-aria-label="app.musicSettings">
+    <video id="media-player-video" data-src="./偽リノ城塞.mp4" loop playsinline preload="none"></video>
+    <div class="media-track">
+      <button class="play-button" id="media-play-alt" data-i18n-aria-label="app.play"><i data-icon="play"></i></button>
+      <span>Fortress of Lies<small lang="ja">偽リノ城塞</small></span>
+      <span id="media-time">0:00</span>
+    </div>
+    <div class="volume">
+      <button class="icon-btn" id="media-btn-vol-down" data-i18n-aria-label="app.volumeDown"><i data-icon="minus"></i></button>
+      <input id="media-vol-track" data-i18n-aria-label="app.volumeLevel" type="range" min="0" max="100" value="40">
+      <button class="icon-btn" id="media-btn-vol-up" data-i18n-aria-label="app.volumeUp"><i data-icon="add"></i></button>
+    </div>
+    <label class="row"><span data-i18n="view.sounds">Interaction sounds</span><input type="checkbox" data-pref="sounds" role="switch"></label>
+  </section>
+
+  <section id="node-context-menu" class="panel hidden" data-i18n-aria-label="ctx.aria">
+    <h2 id="context-title"></h2>
+    <button class="row" id="ctx-open" data-context="open"><i data-icon="pen"></i><span data-i18n="ctx.open">Open note</span><kbd>Enter</kbd></button>
+    <button class="row" id="ctx-connect" data-context="connect"><i data-icon="link"></i><span data-i18n="ctx.connect">Connect</span><kbd>C</kbd></button>
+    <button class="row" id="ctx-focus" data-context="focus"><i data-icon="target"></i><span data-i18n="ctx.focus">Focus</span><kbd>F</kbd></button>
+    <button class="row" id="ctx-share" data-context="share"><i data-icon="share"></i><span data-i18n="ctx.share">Share</span></button>
+    <button class="row" id="ctx-bookmark" data-context="bookmark"><i data-icon="bookmark"></i><span data-i18n="ctx.bookmark">Bookmark</span><kbd>B</kbd></button>
+    <div class="swatches" id="context-colors"></div>
+    <button class="row danger" id="ctx-delete" data-context="delete"><i data-icon="delete"></i><span data-i18n="ctx.delete">Delete note</span><kbd>Del</kbd></button>
+  </section>
+
+  <section class="hidden" id="hover-preview-card" aria-hidden="true"><span id="hover-card-title"></span><span id="hover-card-snippet"></span><small id="hover-card-conn"></small></section>
+
+  <aside class="markdown-modal hidden" id="markdown-modal" data-mode="preview" data-i18n-aria-label="editor.aria">
+    <div class="mobile-drawer-handle" id="mobile-drawer-handle"></div>
+    <div class="editor-head">
+      <span class="note-dot"></span>
+      <span id="shared-node-badge" class="shared-pill hidden" data-i18n="note.sharedBadge">Shared</span>
+      <span id="auto-save-badge" aria-live="polite" data-i18n="editor.saved">Saved</span>
+      <button class="icon-btn" id="btn-toggle-edit" data-i18n-title="editor.editMode" data-i18n-aria-label="editor.editMode" aria-pressed="false"><i data-icon="pen"></i></button>
+      <button class="icon-btn" id="btn-bookmark-node" data-i18n-aria-label="ctx.bookmark" data-i18n-title="ctx.bookmark" aria-pressed="false"><i data-icon="bookmark"></i></button>
+      <button class="icon-btn" id="btn-close-modal" data-i18n-aria-label="editor.close" data-i18n-title="editor.closeTitle"><i data-icon="close"></i></button>
+    </div>
+    <input type="text" id="modal-node-title" data-i18n-aria-label="editor.titleAria" data-i18n-placeholder="editor.titlePlaceholder" autocomplete="off">
+    <div class="modal-tabs">
+      <button class="tab-btn active" data-tab="note" data-i18n="editor.tabNote">Note</button>
+      <button class="tab-btn" data-tab="settings" data-i18n="editor.tabSettings">Links &amp; color</button>
+    </div>
+    <div class="tab-content active" id="tab-note">
+      <div id="note-surface" class="note-surface">
+        <div id="note-preview-view" class="note-preview-view">
+          <div id="markdown-preview-output" class="markdown-preview-body"></div>
+          <p class="preview-hint" data-i18n="editor.previewHint">Double-click to edit · Right-click / long-press to sketch</p>
+        </div>
+        <div id="note-edit-region" class="note-edit-region">
+          <div class="editor-toolbar">
+            <button data-md="# " data-i18n-title="editor.mdH1">H1</button>
+            <button data-md="## " data-i18n-title="editor.mdH2">H2</button>
+            <button data-md="**" data-end="**" data-i18n-title="editor.mdBold"><b>B</b></button>
+            <button data-md="*" data-end="*" data-i18n-title="editor.mdItalic"><em>I</em></button>
+            <button data-md="- [ ] " data-i18n-title="editor.mdTask" data-i18n-aria-label="editor.mdTask"><i data-icon="task"></i></button>
+            <button data-md="> " data-i18n-title="editor.mdQuote" data-i18n-aria-label="editor.mdQuote">❞</button>
+            <button data-md="```&#10;" data-end="&#10;```" data-i18n-title="editor.mdCode" data-i18n-aria-label="editor.mdCode"><i data-icon="code"></i></button>
+            <button id="btn-voice-dictate" data-i18n-title="editor.dictate" data-i18n-aria-label="editor.dictate"><i data-icon="mic"></i></button>
+            <button id="attach" data-i18n-title="editor.attachImage" data-i18n-aria-label="editor.attachImage"><i data-icon="image"></i></button>
+            <input type="file" id="media-file-input" accept="image/*" hidden>
+          </div>
+          <textarea id="markdown-textarea" data-i18n-aria-label="editor.contentAria" data-i18n-placeholder="editor.contentPlaceholder"></textarea>
+          <div class="doc-metrics"><span id="stat-doc-words"></span><span id="stat-doc-chars"></span><span id="stat-doc-readtime"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="tab-content scroll" id="tab-settings">
+      <h2 data-i18n="editor.nodeColor">Node color</h2>
+      <div class="swatches" id="node-color-picker"></div>
+      <h2 data-i18n="editor.connections">Connections</h2>
+      <div id="relationship-inspector"></div>
+      <button class="row" id="modal-btn-connect"><i data-icon="link"></i><span data-i18n="editor.connectOther">Connect to another note</span></button>
+      <button class="row" id="modal-btn-focus-cam"><i data-icon="target"></i><span data-i18n="editor.focusNode">Focus note</span></button>
+      <div class="share-box">
+        <h2 data-i18n="editor.sharingHeading">Shared note</h2>
+        <form id="share-note-form" class="share-form">
+          <input id="share-username-input" type="text" data-i18n-placeholder="editor.sharePlaceholder" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn primary" data-i18n="editor.shareBtn">Share</button>
+        </form>
+        <p class="share-hint" data-i18n="editor.shareHint"></p>
+        <div id="share-members-list" class="share-members"></div>
+      </div>
+    </div>
+    <div class="modal-footer"><button class="btn danger" id="modal-btn-delete"><i data-icon="delete"></i><span data-i18n="editor.delete">Delete</span></button><button class="btn primary" id="modal-btn-save"><i data-icon="check"></i><span data-i18n="editor.save">Save</span></button></div>
+  </aside>
+
+  <dialog id="sketch-modal" class="sketch-dialog">
+    <div class="panel-head"><h3 data-i18n="editor.sketchModalTitle">Add sketch</h3><button class="icon-btn" id="sketch-btn-discard" data-i18n-aria-label="editor.sketchDiscard" data-i18n-title="editor.sketchDiscard"><i data-icon="close"></i></button></div>
+    <canvas id="sketch-canvas" width="840" height="630"></canvas>
+    <div class="sketch-toolbar">
+      <button class="btn" id="sketch-btn-clear" data-i18n="editor.sketchClear">Clear</button>
+      <button class="btn primary" id="sketch-btn-save" data-i18n="editor.sketchSave">Insert note</button>
+    </div>
+  </dialog>
+
+  <dialog id="auth-modal">
+    <div class="panel-head"><h3 data-i18n="sync.modalTitle">Account &amp; Sync</h3><button class="icon-btn" data-dismiss data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
+    <div id="auth-error" class="auth-error hidden" role="alert"></div>
+    <div id="auth-guest-view">
+      <div class="segments"><button type="button" data-auth-mode="login" aria-pressed="true" data-i18n="sync.tabLogin">Sign in</button><button type="button" data-auth-mode="register" aria-pressed="false" data-i18n="sync.tabRegister">Create account</button></div>
+      <form id="auth-form">
+        <label class="field"><span data-i18n="sync.username">Username</span><input id="auth-username" type="text" autocomplete="username" data-i18n-placeholder="sync.usernamePlaceholder" required></label>
+        <label class="field"><span data-i18n="sync.password">Password</span><input id="auth-password" type="password" autocomplete="current-password" data-i18n-placeholder="sync.passwordPlaceholder" required></label>
+        <label class="field"><span data-i18n="sync.backendLabel">Server API URL</span><input id="auth-api-url" type="url" placeholder="https://your-site.infinityfreeapp.com/api.php" spellcheck="false"><small data-i18n="sync.backendHint"></small></label>
+        <div class="auth-actions">
+          <button type="submit" id="auth-submit-btn" class="btn primary" data-i18n="sync.loginBtn">Sign in</button>
+          <button type="button" id="btn-auth-guest" class="btn" data-i18n="sync.continueGuest">Continue as guest</button>
+        </div>
+      </form>
+      <p class="auth-note" data-i18n="sync.encryptionNote"></p>
+      <p class="auth-note" data-i18n="sync.mediaNote"></p>
+    </div>
+    <div id="auth-unlock-view" class="hidden">
+      <p id="unlock-desc"></p>
+      <form id="unlock-form">
+        <label class="field"><span data-i18n="sync.password">Password</span><input id="unlock-password" type="password" autocomplete="current-password" required></label>
+        <div class="auth-actions"><button type="submit" id="unlock-submit-btn" class="btn primary" data-i18n="sync.unlockBtn">Unlock</button></div>
+      </form>
+    </div>
+    <div id="auth-account-view" class="hidden">
+      <p id="account-username" class="account-badge"></p>
+      <p id="account-last-sync"></p>
+      <p id="account-pending" class="pending-badge hidden"></p>
+      <p class="auth-note" data-i18n="sync.encryptionNote"></p>
+      <div class="auth-actions">
+        <button type="button" id="btn-sync-now" class="btn primary"><i data-icon="sync"></i><span data-i18n="sync.syncNow">Sync now</span></button>
+        <button type="button" id="btn-auth-logout" class="btn danger"><i data-icon="logout"></i><span data-i18n="sync.logoutBtn">Sign out</span></button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="analytics-modal">
+    <div class="panel-head"><h3 data-i18n="app.analyticsTitle">Statistics</h3><button class="icon-btn" data-dismiss data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
+    <div id="analytics-colors"></div>
+    <dl>
+      <div><dt data-i18n="stats.nodes">Notes</dt><dd id="stat-total-nodes"></dd></div>
+      <div><dt data-i18n="stats.links">Links</dt><dd id="stat-total-conns"></dd></div>
+      <div><dt data-i18n="stats.words">Words</dt><dd id="stat-total-words"></dd></div>
+      <div><dt data-i18n="stats.tasksDone">Tasks done</dt><dd id="stat-tasks-done"></dd></div>
+    </dl>
+  </dialog>
+
+  <dialog id="shortcuts-modal">
+    <div class="panel-head"><h3 data-i18n="shortcuts.title">Shortcuts</h3><button class="icon-btn" data-dismiss data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
+    <div class="shortcuts">
+      <span data-i18n="shortcuts.newNote">New note</span><kbd>N</kbd>
+      <span data-i18n="shortcuts.search">Search</span><kbd>Ctrl / ⌘ K</kbd>
+      <span data-i18n="shortcuts.connect">Connect</span><kbd>C</kbd>
+      <span data-i18n="shortcuts.layout">Choose layout</span><kbd>O</kbd>
+      <span data-i18n="shortcuts.focus">Focus mode</span><kbd>H</kbd>
+      <span data-i18n="shortcuts.home">Center map</span><kbd>0</kbd>
+      <span data-i18n="shortcuts.zoom">Zoom in &amp; out</span><kbd>+ / −</kbd>
+      <span data-i18n="shortcuts.help">Shortcuts</span><kbd>?</kbd>
+      <span data-i18n="shortcuts.close">Close or cancel</span><kbd>Esc</kbd>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-modal"><h3></h3><p></p><form method="dialog" class="actions-row"><button class="btn" value="cancel" autofocus data-i18n="app.cancel">Cancel</button><button class="btn" value="ok" id="confirm-button"></button></form></dialog>
+  <dialog id="image-lightbox-overlay"><button class="icon-btn" data-dismiss data-i18n-aria-label="common.close"><i data-icon="close"></i></button><img id="lightbox-img" alt=""></dialog>
+  <section id="tour-overlay" class="panel hidden" data-i18n-aria-label="tour.aria"><div class="panel-head"><span id="tour-progress"></span><button class="icon-btn" id="tour-btn-skip" data-i18n-aria-label="tour.skip"><i data-icon="close"></i></button></div><h3 id="tour-title"></h3><p id="tour-content"></p><div class="tour-footer"><button id="tour-btn-prev" class="btn" data-i18n="common.prev">Back</button><button id="tour-btn-next" class="btn primary" data-i18n="common.next">Next</button></div></section>
+  <input type="file" id="json-file-input" accept=".json,.txt,.md,.markdown,image/*" multiple hidden>
+  <div id="global-drag-drop-overlay" class="hidden"><i data-icon="import"></i><h3 data-i18n="export.dropTitle">Drop onto the map</h3><p data-i18n="export.dropSub">Markdown, text, image, or JSON</p></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

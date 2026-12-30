@@ -2,8 +2,18 @@
 node_modules/
 .pnpm-store/
 
-# Build Output
+# Build & Test Output
 dist/
+app/dist/
+test-results/
+app/test-results/
+playwright-report/
+app/playwright-report/
+
+# Private Backend & Sync Configuration (NEVER commit secrets or private endpoints)
+backend/config.php
+app/public/config.json
+config.json
 
 # Logs & Environment
 *.log

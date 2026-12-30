@@ -1,7 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev build start clean
+.PHONY: help dev build publish publish-push start test clean check-lines docker-build docker-dev docker-test
 
-# ANSI Colors
 CYAN := \033[36m
 GREEN := \033[32m
 YELLOW := \033[33m
@@ -10,48 +9,56 @@ RESET := \033[0m
 
 ##@ Helpers
 
-help:  ## Display this colorful help menu
+help:  ## Display available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n$(BOLD)Usage:$(RESET)\n  make $(CYAN)<target>$(RESET)\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  $(CYAN)%-15s$(RESET) %s\n", $$1, $$2 } /^##@/ { printf "\n$(BOLD)%s$(RESET)\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 	@echo ""
 
 ##@ Development
 
-dev: ## Run the development server with live reloading
+dev: ## Run Vite development server (port 3000)
 	@echo "$(CYAN)Starting Vite development server...$(RESET)"
-	@cd UI && pnpm run dev
+	@cd app && pnpm run dev
 
-start: ## Serve the compiled production build to test locally
+start: ## Preview compiled production build locally
 	@echo "$(YELLOW)Starting production preview server...$(RESET)"
-	@cd UI && pnpm run preview
+	@cd app && pnpm run preview
 
-##@ Production Build
+test: ## Build production bundle and run Playwright E2E suite
+	@echo "$(CYAN)Running build + Playwright tests...$(RESET)"
+	@cd app && pnpm run test
 
-build: ## Build for production and sync to docs/ for GitHub Pages
+check-lines: ## Verify soft (250) and hard (400) line-count limits
+	@echo "$(CYAN)Checking source file line counts...$(RESET)"
+	@find app/src backend -type f \( -name '*.js' -o -name '*.css' -o -name '*.php' -o -name '*.sql' \) | sort | xargs wc -l | awk '$$2 != "total" && $$1 > 400 { print "HARD FAIL (" $$1 "): " $$2; fail=1 } $$2 != "total" && $$1 > 250 && $$1 <= 400 { print "SOFT WARN (" $$1 "): " $$2 } END { if (fail) exit 1; else print "All source files within hard limit (400)." }'
+
+##@ Production & GitHub Pages
+
+build: ## Build production bundle into app/dist/
 	@echo "$(CYAN)Building production assets via Vite...$(RESET)"
-	@cd UI && pnpm run build
-	@echo "$(YELLOW)Syncing build to docs folder for GitHub Pages...$(RESET)"
-	@mkdir -p docs
-	@rm -rf docs/*
-	@cp -r UI/dist/* docs/
-	@echo "$(GREEN)Build complete! Project is fully ready for GitHub upload.$(RESET)"
+	@cd app && pnpm run build
+	@touch app/dist/.nojekyll
+	@echo "$(GREEN)Build complete! Output ready in app/dist/.$(RESET)"
 
+publish: ## Build app/dist/ and commit it to orphan branch 'publish' (unrelated to main)
+	@bash deploy/publish.sh
 
-clean: ## Clean the build artifacts (dist and docs)
+publish-push: publish ## Build, update orphan 'publish' branch, and push to origin/publish
+	@echo "$(YELLOW)Pushing orphan 'publish' branch to origin...$(RESET)"
+	@git push --force-with-lease origin publish
+	@echo "$(GREEN)Published to GitHub Pages branch 'publish'!$(RESET)"
+
+clean: ## Clean build artifacts (app/dist)
 	@echo "$(YELLOW)Cleaning build artifacts...$(RESET)"
-	@rm -rf UI/dist/*
-	@rm -rf docs/*
+	@rm -rf app/dist/*
 	@echo "$(GREEN)Clean complete.$(RESET)"
 
-
 ##@ Docker
-docker-build: ## Build the Docker image
-	@echo "$(CYAN)Building Docker image (node_modules located in /node_modules)...$(RESET)"
-	@docker build -t nodenote:latest .
 
-docker-dev: ## Run development container with live volume mount (-v)
-	@echo "$(GREEN)Starting Docker live development container on http://localhost:3000...$(RESET)"
-	@docker run --rm -it -p 3000:3000 -v $(CURDIR)/UI:/app --name nodenote-dev nodenote:latest
+docker-build: ## Build Docker image from deploy/Dockerfile
+	@docker build -f deploy/Dockerfile -t nodenote:latest .
 
-docker-test: ## Run production build test inside Docker container
-	@echo "$(CYAN)Testing production build inside Docker...$(RESET)"
-	@docker run --rm -v $(CURDIR)/UI:/app nodenote:latest npm run build
+docker-dev: ## Run live dev container on http://localhost:3000
+	@docker run --rm -it -p 3000:3000 -v $(CURDIR)/app:/app --name nodenote-dev nodenote:latest
+
+docker-test: ## Test production build inside Docker container
+	@docker run --rm -v $(CURDIR)/app:/app nodenote:latest npm run build
