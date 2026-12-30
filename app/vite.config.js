@@ -16,6 +16,11 @@ function offlineShell() {
     name: 'nodenote-offline',
     apply: 'build',
     enforce: 'post',
+    transformIndexHtml(html) {
+      // Remove bare `crossorigin` (anonymous, strips cookies on InfinityFree __test) from same-origin
+      // module/style tags while preserving `crossorigin="use-credentials"` on manifest.json.
+      return html.replace(/(<(?:script|link)\b[^>]*?)\s+crossorigin(?=[\s>])/gi, '$1');
+    },
     generateBundle(_, bundle) {
       const worker = readFileSync(new URL('./src/service-worker.js', import.meta.url), 'utf8');
       // Heavy streamed video and legacy 8K JPEG stay outside the shell; optimized Milky Way WebP IS cached.
