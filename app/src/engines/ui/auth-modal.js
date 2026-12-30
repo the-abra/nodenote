@@ -1,6 +1,7 @@
 import { $ } from '../../kernel/dom.js';
 import { t } from '../../kernel/i18n.js';
 import { icon } from '../../kernel/icons.js';
+import { showChallengeBanner, triggerSessionRefresh } from '../sync/session-guard.js';
 
 export class AuthModal {
   constructor(syncEngine, notify) {
@@ -13,15 +14,11 @@ export class AuthModal {
 
   bind() {
     for (const btn of this.dialog.querySelectorAll('[data-auth-mode]')) {
-      btn.addEventListener('click', () => {
-        this.mode = btn.dataset.authMode;
-        this.render();
-      });
+      btn.addEventListener('click', () => { this.mode = btn.dataset.authMode; this.render(); });
     }
     $('auth-form').addEventListener('submit', async e => {
       e.preventDefault();
-      const apiInput = $('auth-api-url').value;
-      if (!this.sync.client.setCustomApiUrl(apiInput)) {
+      if (!this.sync.client.setCustomApiUrl($('auth-api-url').value)) {
         return this.showError(t('sync.serverUrlInvalid'));
       }
       const user = $('auth-username').value;
@@ -36,7 +33,9 @@ export class AuthModal {
         this.render();
         this.dialog.close();
       } catch (err) {
+        if (err.code === 'session_challenge') showChallengeBanner(this.sync);
         this.showError(err.message);
+        this.renderDebug();
       } finally {
         submitBtn.disabled = false;
       }
@@ -66,6 +65,47 @@ export class AuthModal {
       this.render();
     });
     $('btn-auth-guest').addEventListener('click', () => this.dialog.close());
+    this.bindDebugger();
+  }
+
+  bindDebugger() {
+    $('btn-debug-health')?.addEventListener('click', async () => {
+      const btn = $('btn-debug-health');
+      const customUrl = $('auth-api-url').value.trim();
+      if (customUrl && !this.sync.client.setCustomApiUrl(customUrl)) {
+        return this.showError(t('sync.serverUrlInvalid'));
+      }
+      btn.disabled = true;
+      this.showError('');
+      try {
+        await this.sync.client.health();
+        this.notify(t('debug.healthOk', { ms: this.sync.debugger.lastLatencyMs }));
+      } catch (err) {
+        if (err.code === 'session_challenge') showChallengeBanner(this.sync);
+        this.showError(err.message);
+      } finally {
+        btn.disabled = false;
+        this.renderDebug();
+      }
+    });
+    $('btn-debug-refresh')?.addEventListener('click', () => triggerSessionRefresh(this.sync, 'debugger'));
+    $('btn-debug-copy')?.addEventListener('click', async () => {
+      const report = this.sync.debugger.formatReport(this.sync);
+      try {
+        await navigator.clipboard.writeText(report);
+        this.notify(t('debug.copied'));
+      } catch {
+        this.notify(t('debug.copyFailed'));
+      }
+    });
+    $('btn-debug-clear')?.addEventListener('click', () => {
+      this.sync.debugger.clear();
+      this.renderDebug();
+      this.notify(t('debug.cleared'));
+    });
+    $('sync-debugger-panel')?.addEventListener('toggle', e => {
+      if (e.target.open) this.renderDebug();
+    });
   }
 
   open() {
@@ -102,11 +142,52 @@ export class AuthModal {
       if (this.sync.meta.dirty) {
         pendingEl.textContent = t('sync.pendingCount', { time: this.sync.formatRemaining() });
         pendingEl.classList.remove('hidden');
-      } else {
-        pendingEl.classList.add('hidden');
-      }
+      } else pendingEl.classList.add('hidden');
       $('btn-sync-now').disabled = !navigator.onLine || this.sync.syncing || !this.sync.hasBackend;
     }
+    if ($('sync-debugger-panel')?.open) this.renderDebug();
+  }
+
+  renderDebug() {
+    const grid = $('debug-snapshot');
+    const logList = $('debug-logs');
+    if (!grid || !logList) return;
+    const snap = this.sync.debugger.getSnapshot(this.sync);
+    const rows = [
+      [t('debug.mode'), snap.mode === 'pwa' ? 'PWA' : 'Browser'],
+      [t('debug.network'), snap.online ? 'Online' : 'Offline'],
+      [t('debug.sw'), snap.sw],
+      [t('debug.api'), snap.apiUrl || '—'],
+      [t('debug.http'), snap.lastStatus ? `${snap.lastStatus} (${snap.lastLatencyMs}ms)` : '—'],
+      [t('debug.challenges'), String(snap.challengeCount)],
+      [t('debug.vault'), `v${snap.vaultVersion}${snap.dirty ? ' *' : ''}`]
+    ];
+    grid.replaceChildren(...rows.map(([k, v]) => {
+      const item = document.createElement('div');
+      const label = document.createElement('span');
+      label.textContent = k;
+      const val = document.createElement('b');
+      val.textContent = v;
+      item.append(label, val);
+      return item;
+    }));
+
+    const logs = this.sync.debugger.getLogs();
+    if (!logs.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = t('debug.empty');
+      logList.replaceChildren(empty);
+      return;
+    }
+    logList.replaceChildren(...logs.map(entry => {
+      const row = document.createElement('div');
+      row.className = 'debug-log-row' + (/error|challenge|invalid/.test(entry.event) ? ' is-warn' : '');
+      const time = entry.ts.slice(11, 19);
+      const extras = [entry.action, entry.status, entry.ms != null ? entry.ms + 'ms' : '', entry.code].filter(Boolean).join(' · ');
+      row.textContent = `${time}  ${entry.event}${extras ? '  [' + extras + ']' : ''}`;
+      return row;
+    }));
   }
 
   updateHeaderChip(status) {

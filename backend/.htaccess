@@ -1,4 +1,6 @@
-# Protect sensitive files and internal directories on InfinityFree (Apache)
+# Nodenote unified htdocs Apache config (InfinityFree compatible)
+DirectoryIndex index.html index.php
+
 <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|\..*)$">
   Require all denied
 </FilesMatch>
@@ -12,10 +14,17 @@
 </IfModule>
 
 <IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE application/json text/plain
+  AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript text/javascript application/json image/svg+xml
 </IfModule>
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "no-referrer"
+  # Cache hashed Vite assets aggressively on the client to save InfinityFree daily hits
+  <FilesMatch "\.(woff2|webp|png|svg|css|js)$">
+    Header set Cache-Control "public, max-age=2592000"
+  </FilesMatch>
+  <FilesMatch "^(index\.html|sw\.js|manifest\.json|config\.json|api\.php)$">
+    Header set Cache-Control "no-store"
+  </FilesMatch>
 </IfModule>

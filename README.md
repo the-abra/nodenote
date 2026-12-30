@@ -58,12 +58,12 @@ A 3D spatial knowledge graph & interactive Markdown workspace built with **Three
   - Share any note inside *My Universe* by entering a collaborator's username (**Node Context Menu -> Share** or **Editor -> Links & color -> Shared note**).
   - Only the shared note's **title and content** are encrypted with a per-note `AES-GCM-256` key wrapped per member via **`ECDH P-256` + `HKDF-SHA256`**.
   - Each collaborator keeps **completely independent** 3D position, color, icon, bookmark, and connections inside their own universe.
+- **Unified Same-Origin InfinityFree Bundle (`htdocs/`):** `make publish` builds the Vite frontend + PHP backend + `{"apiUrl":"./api.php"}` into a single gitignored `htdocs/` folder (zero CORS, ~340 KB gzip first visit, 0 hits on offline repeat visits).
+- **InfinityFree Session Challenge Handler & Mobile PWA Debugger:** Detects expired `__test` cookie HTML responses safely (never tries to bypass them), preserves all local edits, offers a one-tap session refresh with anti-loop cooldown, refuses to poison SW cache with HTML challenges, and includes a collapsible **Connection & PWA diagnostics** panel inside **Account & Sync** (sanitized ring buffer, health test, latency, copyable report).
 - **Free-Tier Hosting Optimizations:**
   - `milky-way-4k.webp` (`104 KB`) replaces eager loading of the `1.9 MB` 8K JPEG.
   - Ambient audio track (`4.9 MB`) is **lazy-loaded** only when the user clicks Play.
-  - Single-entrypoint PHP router (`api.php?action=...`) avoids `mod_rewrite` pitfalls on free shared hosting.
-  - Single batched `sync` endpoint + gzip output compression (`ob_gzhandler` + `.htaccess`).
-  - Dedicated orphan `publish` branch contains **only** compiled `app/dist/` files at root (with `.nojekyll`).
+  - Single-entrypoint PHP router (`api.php?action=...`) + batched `sync` + gzip (`ob_gzhandler` + `.htaccess`) + 30-day cache headers for hashed assets.
 
 ---
 
@@ -123,8 +123,8 @@ nodenote/
 │   ├── schema.sql              # MySQL schema for phpMyAdmin import
 │   ├── kernel/                 # bootstrap.php, db.php, auth.php
 │   └── engines/                # account-engine.php, sync-engine.php, share-engine.php
-├── deploy/                     # Deployment helpers (Dockerfile, .dockerignore, publish.sh)
-└── app/dist/                   # Local build output (gitignored; pushed to orphan 'publish' branch)
+├── deploy/                     # Deployment helpers (Dockerfile, .dockerignore, publish.sh, publish-redirect.sh)
+└── htdocs/                     # Unified InfinityFree bundle (gitignored, built by `make publish`)
 ```
 
 ---
@@ -207,45 +207,48 @@ Users can also override or enter the API URL directly inside the **Account & Syn
 
 ---
 
-## Split Deployment: GitHub Pages + InfinityFree
+## Unified Deployment: InfinityFree (`htdocs/`) + Optional GitHub Redirect (`publish`)
 
-### 1. Backend on InfinityFree (PHP + MySQL)
-1. Create a MySQL database in InfinityFree **vPanel -> MySQL Databases**.
-2. Open **phpMyAdmin** and import [`backend/schema.sql`](backend/schema.sql).
-3. Copy `backend/config.example.php` to `backend/config.php` and fill in your DB credentials and GitHub Pages origin (`https://<username>.github.io`).
-4. Upload everything inside `backend/` (including `.htaccess`, `api.php`, `config.php`, `kernel/`, `engines/`) to your InfinityFree `htdocs/` directory via FTP/File Manager.
-5. Verify health endpoint: `https://your-subdomain.infinityfreeapp.com/api.php?action=health` should return `{"ok":true,"service":"nodenote-sync",...}`.
-
-> [!WARNING]
-> **InfinityFree Free-Tier Notes:**
-> - Some free subdomains trigger a JavaScript anti-bot challenge (`__test` cookie) on cross-origin `fetch()` calls. Nodenote detects HTML challenge responses and displays a clear error message. Using a custom domain behind Cloudflare or enabling compatible hosting avoids this challenge.
-> - Large embedded images (`localmedia:`) stay on-device and in JSON exports to protect InfinityFree's `MEDIUMTEXT` and POST-size limits.
-> - Because notes are **end-to-end encrypted**, forgetting a password means server-side encrypted vaults cannot be recovered.
-
-### 2. Frontend on GitHub Pages (`publish` Orphan Branch Strategy)
-
-This repository keeps **source code** and **deployed static assets** completely separated using two unrelated branches:
+Hosting **both frontend and PHP backend on InfinityFree** puts everything on the **exact same origin**, eliminating CORS completely while keeping daily hits tiny:
+- First visit downloads only **~340 KB gzip** (~12–15 requests) vs InfinityFree's **50,000 hits/day** free quota.
+- Repeat/offline visits use **0 hits** via the PWA Service Worker.
+- Edits sync in **1 batched `POST ./api.php?action=sync`** request 3 minutes after the last edit.
 
 ```mermaid
 flowchart LR
-    M["main branch\n(app/, backend/, deploy/, README.md)"] -->|"make publish\n(builds app/dist via Vite)"| P["publish orphan branch\n(ONLY app/dist/* + .nojekyll at root)"]
-    P -->|"GitHub Pages:\nSettings -> Pages -> publish / (root)"| G["https://the-abra.github.io/nodenote/"]
-    G -.->|"HTTPS POST api.php?action=sync\n(URL from Account modal or config.json)"| I["InfinityFree PHP + MySQL\n(backend/ + config.php)"]
+    M["main branch\n(app/, backend/, deploy/)"] -->|"make publish"| H["htdocs/ (gitignored)\napp/dist + backend + config.json (./api.php)"]
+    H -->|"FTP upload"| I["InfinityFree Origin\n(Zero CORS + PWA + PHP/MySQL)"]
+    M -->|"make publish-redirect"| P["publish orphan branch\n(minimal redirect index.html)"]
+    P -->|"GitHub Pages"| G["https://the-abra.github.io/nodenote/"]
+    G -.->|"302/meta refresh"| I
 ```
 
-- **`main`** — Full source repository (`app/`, `backend/`, `deploy/`, `AGENTS.md`, `Makefile`, `README.md`). Contains **no** compiled `docs/` or `dist/` directory.
-- **`publish`** — Independent **orphan branch** (no shared Git history with `main`, never merged/synced with `main`) whose **root directory contains only `app/dist/`** plus `.nojekyll` (and never `config.json`).
-
-1. Build and update the local `publish` branch:
+### 1. Build & Upload `htdocs/` to InfinityFree
+1. Create a MySQL database in InfinityFree **vPanel -> MySQL Databases**.
+2. Import [`backend/schema.sql`](backend/schema.sql) via **phpMyAdmin**.
+3. Copy `backend/config.example.php` to `backend/config.php` and fill in your DB credentials (and your InfinityFree domain in `cors_origins`).
+4. Build the unified bundle:
    ```bash
    make publish
    ```
-2. Push the `publish` branch to GitHub (or run `make publish-push`):
+   This outputs a single gitignored `htdocs/` directory containing the compiled frontend, PHP backend (`api.php`, `kernel/`, `engines/`, `.htaccess`, `config.php` if present), and `config.json` set to `{"apiUrl":"./api.php"}`.
+5. Upload everything inside `htdocs/` to your InfinityFree `htdocs/` directory via FTP (e.g. FileZilla).
+6. Verify health endpoint: `https://your-subdomain.infinityfreeapp.com/api.php?action=health` should return `{"ok":true,"service":"nodenote-sync",...}`.
+
+> [!NOTE]
+> **Mobile PWA & `__test` Cookie Diagnostics:**
+> If InfinityFree's session cookie expires during a background sync, Nodenote keeps all local edits safe, shows a non-blocking **Refresh session** banner (legitimate first-party reload with a 60s anti-loop cooldown), and logs sanitized events inside **Account & Sync -> Connection & PWA diagnostics** (live status, HTTP latency, SW state, copyable JSON report, and connection tester). No passwords, tokens, or note contents are ever logged.
+
+### 2. Optional GitHub Pages Redirect (`publish` Orphan Branch)
+1. Set your InfinityFree URL in gitignored `deploy/redirect.url` (single line) or pass `REDIRECT_URL`:
+   ```bash
+   REDIRECT_URL="https://your-site.infinityfreeapp.com/" make publish-redirect
+   ```
+2. Push to GitHub Pages:
    ```bash
    git push --force-with-lease origin publish
    ```
-   *(If `origin/publish` was originally branched from `main` in GitHub UI, use `git push --force origin publish` once to replace it with the clean orphan commit.)*
-3. In GitHub repository settings, go to **Settings -> Pages -> Source: Deploy from a branch**, select branch **`publish`** and folder **`/ (root)`**.
+3. In GitHub **Settings -> Pages -> Source: Deploy from a branch**, select **`publish` / `/ (root)`**.
 
 ---
 

@@ -93,6 +93,7 @@
 
   <button id="minimap-wrapper" class="radar" data-i18n-aria-label="app.minimap" data-i18n-title="app.minimapTitle"><canvas id="minimap-canvas" width="300" height="300"></canvas></button>
   <div id="connection-banner" class="banner hidden" role="status"><i data-icon="link"></i><span id="banner-text"></span><button id="btn-cancel-connection" data-action="cancelConnect" data-i18n="app.cancel">Cancel</button></div>
+  <div id="session-banner" class="banner session-banner hidden" role="alert"><i data-icon="sync"></i><span id="session-banner-text" data-i18n="sync.challengeBanner"></span><button type="button" id="btn-session-refresh" class="btn primary" data-i18n="sync.refreshSession">Refresh session</button><button type="button" id="btn-session-dismiss" class="icon-btn" data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
   <button id="undo-layout" class="banner hidden" data-action="undoLayout"><i data-icon="back"></i><span data-i18n="app.undoLayout">Restore previous layout</span></button>
   <button class="exit-focus hidden" data-action="focusMode"><i data-icon="eye"></i><span data-i18n="app.exitFocus">Show tools</span></button>
   <div id="toast-container" role="status" aria-live="polite"></div>
@@ -292,6 +293,17 @@
         <button type="button" id="btn-auth-logout" class="btn danger"><i data-icon="logout"></i><span data-i18n="sync.logoutBtn">Sign out</span></button>
       </div>
     </div>
+    <details id="sync-debugger-panel" class="debug-panel">
+      <summary data-i18n="debug.title">Connection &amp; PWA diagnostics</summary>
+      <div id="debug-snapshot" class="debug-grid"></div>
+      <div class="debug-actions">
+        <button type="button" id="btn-debug-health" class="btn" data-i18n="debug.test">Test</button>
+        <button type="button" id="btn-debug-refresh" class="btn" data-i18n="sync.refreshSession">Refresh session</button>
+        <button type="button" id="btn-debug-copy" class="btn" data-i18n="debug.copy">Copy</button>
+        <button type="button" id="btn-debug-clear" class="btn danger" data-i18n="debug.clear">Clear</button>
+      </div>
+      <div id="debug-logs" class="debug-logs" role="log" aria-live="polite"></div>
+    </details>
   </dialog>
 
   <dialog id="analytics-modal">

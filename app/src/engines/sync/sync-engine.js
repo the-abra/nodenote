@@ -7,6 +7,8 @@ import {
   importPrivateJwk, loadSessionKeys, randomSalt, storeSessionKeys
 } from '../../kernel/crypto.js';
 import { SyncClient } from './sync-client.js';
+import { SyncDebugger } from './sync-debugger.js';
+import { consumeSessionRefreshFlag, hideChallengeBanner, showChallengeBanner } from './session-guard.js';
 import { applyIncomingSharedNotes, buildDirtySharedUpdates, shareNodeWithUser, unshareNodeUser } from './share-engine.js';
 
 export const SYNC_DEBOUNCE_MS = 3 * 60 * 1000; // 3-minute batch window for free-tier backend
@@ -24,7 +26,8 @@ export class SyncEngine {
     this.notify = notify;
     this.ask = ask;
     this.onStatusChange = onStatusChange;
-    this.client = new SyncClient();
+    this.debugger = new SyncDebugger();
+    this.client = new SyncClient(this.debugger);
     this.session = readJson(SESSION_KEY, null);
     this.meta = { ...emptyMeta(), ...readJson(META_KEY, {}) };
     this.masterKey = null;
@@ -32,16 +35,18 @@ export class SyncEngine {
     this.sharedKeys = new Map();
     this.syncing = false;
     this.lastError = '';
+    this.lastErrorCode = '';
     this.ready = this.init();
 
     window.addEventListener('online', () => {
+      this.debugger.record('network_online');
       this.emitStatus();
       if (this.isLoggedIn && this.isUnlocked && this.hasBackend) {
         this.notify(t('sync.autoSyncedOnline'));
         this.syncNow({ silent: true });
       }
     });
-    window.addEventListener('offline', () => this.emitStatus());
+    window.addEventListener('offline', () => { this.debugger.record('network_offline'); this.emitStatus(); });
     window.addEventListener('pagehide', () => this.persistMeta());
   }
 
@@ -50,13 +55,16 @@ export class SyncEngine {
   get hasBackend() { return Boolean(this.client.apiUrl); }
 
   async init() {
+    const refreshed = consumeSessionRefreshFlag(this);
     await this.client.loadRuntimeConfig();
     if (this.session) {
       const stored = await loadSessionKeys();
       if (stored) { this.masterKey = stored.masterKey; this.privateKey = stored.privateKey; }
     }
     this.emitStatus();
-    if (this.isLoggedIn && this.isUnlocked && navigator.onLine && this.meta.dirty) {
+    if (refreshed && this.isLoggedIn && this.isUnlocked && navigator.onLine) {
+      await this.syncNow({ silent: true });
+    } else if (this.isLoggedIn && this.isUnlocked && navigator.onLine && this.meta.dirty) {
       this.scheduleTimer(Math.max(2500, (this.meta.nextSyncAt || 0) - Date.now()));
     }
   }
@@ -82,6 +90,7 @@ export class SyncEngine {
     if (!this.isLoggedIn) return { mode: this.hasBackend ? 'guest' : 'local', label: t(this.hasBackend ? 'sync.statusGuest' : 'sync.statusNoBackend') };
     if (this.syncing) return { mode: 'syncing', label: t('sync.statusSyncing') };
     if (!navigator.onLine || !this.isUnlocked) return { mode: 'offline', label: t('sync.statusOffline') };
+    if (this.lastErrorCode === 'session_challenge') return { mode: 'error', label: t('sync.statusChallenge') };
     if (this.lastError) return { mode: 'error', label: t('sync.statusError') };
     if (this.meta.dirty) return { mode: 'pending', label: t('sync.statusPending', { time: this.formatRemaining() }), remaining: this.formatRemaining() };
     return { mode: 'synced', label: t('sync.statusSynced') };
@@ -89,22 +98,29 @@ export class SyncEngine {
 
   emitStatus() { this.onStatusChange?.(this.getStatus()); }
 
+  recordError(err) {
+    this.lastError = err?.message || t('sync.errNetwork');
+    this.lastErrorCode = err?.code || 'sync_error';
+    if (this.lastErrorCode === 'session_challenge') showChallengeBanner(this);
+  }
+
+  clearError() {
+    this.lastError = '';
+    this.lastErrorCode = '';
+    hideChallengeBanner();
+  }
+
   scheduleTimer(delayMs = SYNC_DEBOUNCE_MS) {
-    clearTimeout(this.debounceTimer);
-    clearInterval(this.tickTimer);
+    clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
     if (!this.isLoggedIn) return;
     this.meta.nextSyncAt = Date.now() + delayMs;
-    this.persistMeta();
-    this.emitStatus();
+    this.persistMeta(); this.emitStatus();
     this.debounceTimer = setTimeout(() => {
       clearInterval(this.tickTimer);
       if (navigator.onLine && this.isLoggedIn && this.isUnlocked) this.syncNow({ silent: true });
       else this.emitStatus();
     }, delayMs);
-    this.tickTimer = setInterval(() => {
-      if (!this.meta.dirty) clearInterval(this.tickTimer);
-      this.emitStatus();
-    }, 1000);
+    this.tickTimer = setInterval(() => { if (!this.meta.dirty) clearInterval(this.tickTimer); this.emitStatus(); }, 1000);
   }
 
   markDirty(sharedId = null) {
@@ -112,7 +128,7 @@ export class SyncEngine {
     this.meta.dirty = true;
     this.meta.dirtyAt = Date.now();
     if (sharedId && !this.meta.dirtySharedIds.includes(sharedId)) this.meta.dirtySharedIds.push(sharedId);
-    this.lastError = '';
+    this.clearError();
     this.scheduleTimer(SYNC_DEBOUNCE_MS);
   }
 
@@ -150,7 +166,7 @@ export class SyncEngine {
     this.persistSession(); this.persistMeta();
     await storeSessionKeys(this.masterKey, this.privateKey);
     if (!syncLocal && this.workspace.space === 'personal') this.workspace.replace({ nodes: [], connections: [], framed: false }, true);
-    this.notify(t('sync.registered')); this.emitStatus();
+    this.clearError(); this.notify(t('sync.registered')); this.emitStatus();
     if (syncLocal) await this.syncNow({ silent: true, mergeLocal: local });
   }
 
@@ -168,13 +184,11 @@ export class SyncEngine {
       ? await this.ask(t('sync.guestMergeTitle'), t('sync.guestMergeBody', { count: local.nodes.length, user: res.user.username }), t('sync.guestMergeYes'), false, t('sync.guestMergeNo'))
       : false;
     this.session = { token: res.token, userId: res.user.id, username: res.user.username, encSalt, publicKey: res.user.public_key, encryptedPrivateKey: res.user.encrypted_private_key };
-    this.masterKey = masterKey;
-    this.privateKey = privateKey;
-    this.sharedKeys.clear();
+    this.masterKey = masterKey; this.privateKey = privateKey; this.sharedKeys.clear();
     this.meta = { ...emptyMeta(), dirty: mergeGuest, dirtyAt: mergeGuest ? Date.now() : 0 };
     this.persistSession(); this.persistMeta();
     await storeSessionKeys(this.masterKey, this.privateKey);
-    this.notify(t('sync.loggedIn')); this.emitStatus();
+    this.clearError(); this.notify(t('sync.loggedIn')); this.emitStatus();
     await this.syncNow({ silent: true, mergeLocal: mergeGuest ? local : null, replaceIfDeclined: local.nodes?.length > 0 && !mergeGuest });
   }
 
@@ -195,7 +209,7 @@ export class SyncEngine {
       try { await this.client.post('logout', {}, this.session.token); } catch { /* ignore */ }
     }
     this.session = this.masterKey = this.privateKey = null;
-    this.sharedKeys.clear(); this.lastError = '';
+    this.sharedKeys.clear(); this.clearError();
     this.meta = emptyMeta();
     this.persistSession(); this.persistMeta();
     await clearSessionKeys();
@@ -205,7 +219,7 @@ export class SyncEngine {
   async syncNow({ silent = false, mergeLocal = null, replaceIfDeclined = false } = {}) {
     if (!this.isLoggedIn || !this.isUnlocked || !this.hasBackend || this.syncing || !navigator.onLine) return false;
     clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
-    this.syncing = true; this.lastError = ''; this.emitStatus();
+    this.syncing = true; this.clearError(); this.emitStatus();
     try {
       const current = mergeLocal ?? this.localPersonalGraph();
       const push = this.meta.dirty || Boolean(mergeLocal);
@@ -232,11 +246,12 @@ export class SyncEngine {
       this.meta = { ...this.meta, dirty: conflict, dirtySharedIds: [], nextSyncAt: 0, lastSyncAt: Date.now() };
       this.persistMeta();
       if (conflict) this.scheduleTimer(SYNC_DEBOUNCE_MS);
-      if (!silent) this.notify(sharedUpdated > 0 ? t('sync.sharedUpdated', { count: sharedUpdated }) : t('sync.done'));
-      else if (sharedUpdated > 0) this.notify(t('sync.sharedUpdated', { count: sharedUpdated }));
+      if (!silent || sharedUpdated > 0) {
+        this.notify(sharedUpdated > 0 ? t('sync.sharedUpdated', { count: sharedUpdated }) : t('sync.done'));
+      }
       return true;
     } catch (err) {
-      this.lastError = err.message || t('sync.errNetwork');
+      this.recordError(err);
       if (!silent) this.notify(this.lastError);
       return false;
     } finally {

@@ -8,8 +8,8 @@ This document defines mandatory architectural, security, UX, and workflow rules 
 
 The project root MUST contain **only** special root files and top-level domain directories:
 - **Allowed root files:** `.gitignore`, `AGENTS.md`, `LICENSE`, `Makefile`, `README.md`
-- **Allowed root directories:** `app/` (frontend SPA/PWA), `backend/` (InfinityFree PHP + MySQL API), `deploy/` (Dockerfile, `.dockerignore`, `publish.sh`)
-- **Do NOT** place `Dockerfile`, `.dockerignore`, build outputs (`docs/`, `dist/`), scripts, or scratch files in the repository root.
+- **Allowed root directories:** `app/` (frontend SPA/PWA), `backend/` (InfinityFree PHP + MySQL API), `deploy/` (Dockerfile, `.dockerignore`, `publish.sh`, `publish-redirect.sh`), plus gitignored local build output `htdocs/` produced by `make publish`.
+- **Do NOT** place `Dockerfile`, `.dockerignore`, committed `docs/` / `dist/`, scripts, or scratch files in the repository root.
 
 ---
 
@@ -41,12 +41,12 @@ Run `make check-lines` after edits to verify compliance.
 
 ---
 
-## 4. Branch Strategy (`main` vs `publish`)
+## 4. Hosting & Branch Strategy (`htdocs/` + `publish` Redirect Branch)
 
-- **`main`** — Full source repository (`app/`, `backend/`, `deploy/`, `AGENTS.md`, `Makefile`, `README.md`). Never commit `docs/` or compiled `app/dist/` artifacts to `main`.
-- **`publish`** — Completely independent **orphan branch** (no shared Git history with `main`) whose root contains **ONLY** the built static output from `app/dist/` plus `.nojekyll` (never `config.json`).
-- Use `make publish` (runs `deploy/publish.sh`) to rebuild and update the local `publish` branch without touching `main`.
-- Push with `git push --force-with-lease origin publish` (or `make publish-push`).
+- **`main`** — Full source repository (`app/`, `backend/`, `deploy/`, `AGENTS.md`, `Makefile`, `README.md`). Never commit `docs/`, `app/dist/`, or `htdocs/`.
+- **`htdocs/` (gitignored local bundle)** — Built by `make publish` (runs `deploy/publish.sh`). Merges `app/dist/` + PHP `backend/` + same-origin `config.json` (`{"apiUrl":"./api.php"}`) into a single folder ready to upload to InfinityFree. Zero CORS.
+- **`publish`** — Completely independent **orphan branch** (no shared Git history with `main`) holding only a minimal redirect `index.html` (+ `.nojekyll`) pointing GitHub Pages traffic to the InfinityFree origin. Built with `make publish-redirect` (reads `REDIRECT_URL` or gitignored `deploy/redirect.url`).
+- Push redirect with `git push --force-with-lease origin publish` (or `make publish-redirect-push`).
 - GitHub Pages MUST be configured to **Deploy from a branch -> `publish` / `/ (root)`**.
 
 ---
@@ -56,7 +56,9 @@ Run `make check-lines` after edits to verify compliance.
 - **NEVER commit** private server credentials or endpoints. These files are gitignored:
   - `backend/config.php`
   - `app/public/config.json`
-  - `config.json` (also stripped by `deploy/publish.sh` before updating `publish`)
+  - `config.json`
+  - `htdocs/`
+  - `deploy/redirect.url`
 - Always keep filled templates in sync: `backend/config.example.php` and `app/public/config.example.json`.
 - **Never hardcode** the backend API URL inside JS/HTML source files. The frontend (`SyncClient`) resolves it dynamically at runtime in this exact priority order:
   1. `localStorage['nodenote.sync.apiUrl']` (user-entered override in the **Account & Sync** modal)
@@ -81,7 +83,10 @@ Preserve these behaviors unless the user explicitly asks to change them:
   - Signed-in offline users **auto-sync** on `online` reconnect.
   - Guests signing in or registering with existing local notes MUST see a confirmation modal before merging local notes into the server account.
 - **PWA / Service Worker:** Always bypass SW cache for cross-origin requests, `*.php`, and `/config.json`.
-- **InfinityFree PHP Compatibility:** Keep single-entrypoint routing (`api.php?action=...`, no `mod_rewrite` dependency), accept bearer token via `Authorization`, `X-Auth-Token`, and JSON body `token`, enable gzip (`ob_gzhandler` + `.htaccess`), and detect HTML anti-bot challenge responses on the client.
+- **InfinityFree PHP & PWA Compatibility:**
+  - Keep single-entrypoint routing (`api.php?action=...`, no `mod_rewrite` dependency), accept bearer token via `Authorization`, `X-Auth-Token`, and JSON body `token`, enable gzip (`ob_gzhandler` + `.htaccess`).
+  - Service Worker MUST refuse to cache HTML cookie-challenge responses over static assets or offline `index.html`.
+  - Never attempt to solve, spoof, or bypass InfinityFree's `__test` cookie challenge in JS; detect it (`sync-debugger.js`), keep local edits safe (`dirty = true`), log sanitized diagnostics (no tokens/passwords/notes), and offer a legitimate one-tap browser session refresh (`session-guard.js`, anti-loop cooldown).
 
 ---
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds app/dist/ and writes it as the root of an independent orphan branch ("publish")
-# without switching branches, touching main, or carrying over source history.
+# Builds the frontend (app/dist/) and assembles a single ready-to-upload
+# InfinityFree directory at <repo-root>/htdocs/ (gitignored).
+# Frontend and PHP backend share the exact same origin -> zero CORS.
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 DIST_DIR="$REPO_ROOT/app/dist"
-BRANCH="${PUBLISH_BRANCH:-publish}"
+BACKEND_DIR="$REPO_ROOT/backend"
+OUT_DIR="$REPO_ROOT/htdocs"
 
 echo "Building app/dist via Vite..."
 (cd "$REPO_ROOT/app" && pnpm run build)
@@ -16,27 +18,32 @@ if [ ! -f "$DIST_DIR/index.html" ]; then
   exit 1
 fi
 
-touch "$DIST_DIR/.nojekyll"
+echo "Assembling unified InfinityFree bundle -> htdocs/..."
+rm -rf "$OUT_DIR"
+mkdir -p "$OUT_DIR"
 
-TMP_INDEX="$(mktemp)"
-trap 'rm -f "$TMP_INDEX"' EXIT
+# 1. Copy compiled static frontend assets
+cp -r "$DIST_DIR/." "$OUT_DIR/"
+rm -f "$OUT_DIR/.nojekyll" "$OUT_DIR/config.example.json" "$OUT_DIR/config.json"
 
-STAMP="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
-TREE="$(
-  GIT_INDEX_FILE="$TMP_INDEX" GIT_WORK_TREE="$DIST_DIR" bash -c '
-    git read-tree --empty
-    git add -f .
-    git rm --cached --ignore-unmatch -f config.json >/dev/null 2>&1 || true
-    git write-tree
-  '
-)"
+# 2. Copy PHP backend runtime (exclude schema.sql & config.example.php)
+cp "$BACKEND_DIR/.htaccess" "$OUT_DIR/.htaccess"
+cp "$BACKEND_DIR/api.php" "$OUT_DIR/api.php"
+cp -r "$BACKEND_DIR/kernel" "$OUT_DIR/kernel"
+cp -r "$BACKEND_DIR/engines" "$OUT_DIR/engines"
 
-COMMIT="$(git commit-tree "$TREE" -m "chore(publish): deploy app/dist ($STAMP)")"
-git update-ref "refs/heads/$BRANCH" "$COMMIT"
+if [ -f "$BACKEND_DIR/config.php" ]; then
+  cp "$BACKEND_DIR/config.php" "$OUT_DIR/config.php"
+  echo "Included backend/config.php in htdocs/."
+else
+  echo "NOTE: backend/config.php not found yet. Copy backend/config.example.php -> backend/config.php (or directly to InfinityFree htdocs/config.php) before uploading."
+fi
 
-echo "Updated local orphan branch '$BRANCH' -> $COMMIT"
-echo "Root entries in '$BRANCH':"
-git ls-tree --name-only "$BRANCH"
+# 3. Same-origin API config (zero CORS)
+cat > "$OUT_DIR/config.json" <<'JSON'
+{"apiUrl":"./api.php"}
+JSON
+
 echo ""
-echo "To deploy to GitHub Pages, run:"
-echo "  git push --force-with-lease origin $BRANCH"
+echo "Ready to upload htdocs/ to InfinityFree!"
+ls -lh "$OUT_DIR"

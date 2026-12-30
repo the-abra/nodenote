@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev build publish publish-push start test clean check-lines docker-build docker-dev docker-test
+.PHONY: help dev build publish htdocs publish-redirect publish-redirect-push start test clean check-lines docker-build docker-dev docker-test
 
 CYAN := \033[36m
 GREEN := \033[32m
@@ -10,7 +10,7 @@ RESET := \033[0m
 ##@ Helpers
 
 help:  ## Display available commands
-	@awk 'BEGIN {FS = ":.*##"; printf "\n$(BOLD)Usage:$(RESET)\n  make $(CYAN)<target>$(RESET)\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  $(CYAN)%-15s$(RESET) %s\n", $$1, $$2 } /^##@/ { printf "\n$(BOLD)%s$(RESET)\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "\n$(BOLD)Usage:$(RESET)\n  make $(CYAN)<target>$(RESET)\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  $(CYAN)%-22s$(RESET) %s\n", $$1, $$2 } /^##@/ { printf "\n$(BOLD)%s$(RESET)\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 	@echo ""
 
 ##@ Development
@@ -31,25 +31,29 @@ check-lines: ## Verify soft (250) and hard (400) line-count limits
 	@echo "$(CYAN)Checking source file line counts...$(RESET)"
 	@find app/src backend -type f \( -name '*.js' -o -name '*.css' -o -name '*.php' -o -name '*.sql' \) | sort | xargs wc -l | awk '$$2 != "total" && $$1 > 400 { print "HARD FAIL (" $$1 "): " $$2; fail=1 } $$2 != "total" && $$1 > 250 && $$1 <= 400 { print "SOFT WARN (" $$1 "): " $$2 } END { if (fail) exit 1; else print "All source files within hard limit (400)." }'
 
-##@ Production & GitHub Pages
+##@ Production & InfinityFree Deploy
 
-build: ## Build production bundle into app/dist/
+build: ## Build frontend bundle into app/dist/
 	@echo "$(CYAN)Building production assets via Vite...$(RESET)"
 	@cd app && pnpm run build
-	@touch app/dist/.nojekyll
 	@echo "$(GREEN)Build complete! Output ready in app/dist/.$(RESET)"
 
-publish: ## Build app/dist/ and commit it to orphan branch 'publish' (unrelated to main)
+publish: ## Build app/dist/ + backend/ into gitignored htdocs/ for InfinityFree
 	@bash deploy/publish.sh
 
-publish-push: publish ## Build, update orphan 'publish' branch, and push to origin/publish
-	@echo "$(YELLOW)Pushing orphan 'publish' branch to origin...$(RESET)"
-	@git push --force-with-lease origin publish
-	@echo "$(GREEN)Published to GitHub Pages branch 'publish'!$(RESET)"
+htdocs: publish ## Alias for make publish
 
-clean: ## Clean build artifacts (app/dist)
+publish-redirect: ## Build orphan 'publish' redirect branch (uses REDIRECT_URL or deploy/redirect.url)
+	@bash deploy/publish-redirect.sh
+
+publish-redirect-push: publish-redirect ## Build and force-with-lease push redirect 'publish' branch
+	@echo "$(YELLOW)Pushing redirect 'publish' branch to origin...$(RESET)"
+	@git push --force-with-lease origin publish
+	@echo "$(GREEN)Redirect published!$(RESET)"
+
+clean: ## Clean build artifacts (app/dist and htdocs)
 	@echo "$(YELLOW)Cleaning build artifacts...$(RESET)"
-	@rm -rf app/dist/*
+	@rm -rf app/dist/* htdocs
 	@echo "$(GREEN)Clean complete.$(RESET)"
 
 ##@ Docker

@@ -1,12 +1,14 @@
 import { t } from '../../kernel/i18n.js';
 import { read, write } from '../../kernel/workspace.js';
 import { normalizeApiUrl } from '../../kernel/dom.js';
+import { SyncError, isChallengeResponse } from './sync-debugger.js';
 
 const CUSTOM_API_KEY = 'nodenote.sync.apiUrl';
 
 export class SyncClient {
-  constructor() {
+  constructor(syncDebugger = null) {
     this.configApiUrl = '';
+    this.debugger = syncDebugger;
   }
 
   async loadRuntimeConfig() {
@@ -14,7 +16,12 @@ export class SyncClient {
     try {
       const res = await fetch('./config.json', { cache: 'no-store' });
       if (!res.ok) return;
-      const cfg = await res.json();
+      const text = await res.text();
+      if (isChallengeResponse(res.headers.get('content-type'), text)) {
+        this.debugger?.record('config_challenge', { status: res.status });
+        return;
+      }
+      const cfg = JSON.parse(text);
       if (cfg?.apiUrl) this.configApiUrl = normalizeApiUrl(cfg.apiUrl);
     } catch { /* Offline or missing config.json — local mode works without backend. */ }
   }
@@ -39,43 +46,74 @@ export class SyncClient {
     return true;
   }
 
-  async post(action, body = {}, token = null) {
+  buildUrl(action) {
     const base = this.apiUrl;
-    if (!base) throw new Error(t('sync.errBackendMissing'));
-    const url = base + (base.includes('?') ? '&' : '?') + 'action=' + encodeURIComponent(action);
+    if (!base) throw new SyncError(t('sync.errBackendMissing'), 'backend_missing');
+    return base + (base.includes('?') ? '&' : '?') + 'action=' + encodeURIComponent(action);
+  }
+
+  async post(action, body = {}, token = null) {
+    const url = this.buildUrl(action);
     const headers = { 'Content-Type': 'application/json' };
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
       headers['X-Auth-Token'] = token;
     }
+    const start = performance.now();
     let res;
     try {
       res = await fetch(url, {
         method: 'POST',
         headers,
+        credentials: 'same-origin',
+        cache: 'no-store',
         body: JSON.stringify(token ? { ...body, token } : body)
       });
     } catch {
-      throw new Error(t('sync.errNetwork'));
+      const ms = Math.round(performance.now() - start);
+      this.debugger?.record('http_error', { action, code: 'network', ms, online: navigator.onLine });
+      throw new SyncError(t('sync.errNetwork'), 'network');
     }
+
+    const ms = Math.round(performance.now() - start);
+    const contentType = res.headers.get('content-type') || '';
     const text = await res.text();
+    if (this.debugger) {
+      this.debugger.lastStatus = res.status;
+      this.debugger.lastLatencyMs = ms;
+    }
+
+    if (isChallengeResponse(contentType, text)) {
+      if (this.debugger) this.debugger.challengeCount += 1;
+      this.debugger?.record('session_challenge', { action, status: res.status, ms, bytes: text.length, contentType });
+      throw new SyncError(t('sync.errHtmlChallenge'), 'session_challenge', res.status);
+    }
+
     let json;
     try {
       json = JSON.parse(text);
     } catch {
-      if (/<html|<!doctype|__test/i.test(text)) throw new Error(t('sync.errHtmlChallenge'));
-      throw new Error(t('sync.errNetwork'));
+      this.debugger?.record('invalid_json', { action, status: res.status, ms, bytes: text.length, contentType });
+      throw new SyncError(t('sync.errNetwork'), 'invalid_json', res.status);
     }
+
     if (!res.ok || json.ok === false) {
-      const code = json.error || '';
+      const code = json.error || 'http_error';
+      this.debugger?.record('api_error', { action, status: res.status, ms, code });
       const map = {
         invalid_credentials: 'sync.errInvalidCreds',
         username_taken: 'sync.errUserExists',
         user_not_found: 'sync.errUserNotFound',
         unauthorized: 'sync.errInvalidCreds'
       };
-      throw new Error(map[code] ? t(map[code]) : (json.message || code || t('sync.errNetwork')));
+      throw new SyncError(map[code] ? t(map[code]) : (json.message || code || t('sync.errNetwork')), code, res.status);
     }
+
+    this.debugger?.record('http_ok', { action, status: res.status, ms, bytes: text.length });
     return json;
+  }
+
+  async health() {
+    return this.post('health', {});
   }
 }
