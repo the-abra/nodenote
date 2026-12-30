@@ -2,6 +2,7 @@ import { collectImages, fileImage, imageMarkup, isImage, mediaKeys, removeImage,
 import { parseGraph } from '../../kernel/graph-schema.js';
 import { getLang, t } from '../../kernel/i18n.js';
 import { layoutPositions } from '../graph/layout-engine.js';
+import { renderMarkdown, escape } from '../markdown/md-renderer.js';
 
 function download(name, type, text) {
   const a = document.createElement('a');
@@ -81,7 +82,6 @@ export class ExportEngine {
   async exportStandaloneHTML() {
     if (!this.nodeManager.nodes.size) return this.notify(t('export.nothingToExport'));
     try {
-      const { renderMarkdown, escape } = await import('../markdown/md-renderer.js');
       const nodes = this.nodeManager.getAllNodes();
       const index = new Map(nodes.map((n, i) => [n.id, i]));
       const documents = await Promise.all(nodes.map(async (node, i) => {

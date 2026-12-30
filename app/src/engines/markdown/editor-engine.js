@@ -4,6 +4,7 @@ import { t } from '../../kernel/i18n.js';
 import { $ } from '../../kernel/dom.js';
 import { SketchModal } from './sketch-modal.js';
 import { renderRelationships, renderSharing } from './note-meta.js';
+import { renderMarkdown } from './md-renderer.js';
 import { attachImagePromise, attachMediaTools, attachMobileDrawer, attachSurfaceGestures, attachVoiceDictation } from './editor-tools.js';
 
 const heading = text => text.match(/^#{1,6}[ \t]+(.+?)\s*$/m)?.[1].trim();
@@ -269,7 +270,6 @@ export class EditorEngine {
       return;
     }
     try {
-      const { renderMarkdown } = await import('./md-renderer.js');
       const html = await renderMarkdown(text);
       if (this.versions.get(output) === version && text === this.textarea.value) output.innerHTML = html;
     } catch {
