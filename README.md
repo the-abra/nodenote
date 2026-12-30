@@ -14,26 +14,21 @@ A 3D spatial knowledge graph & interactive Markdown workspace built with **Three
 
 ## Screenshots
 
-<!-- SCREENSHOT PLACEHOLDER 1: Main 3D Milky Way Workspace (Desktop) -->
-> **[TODO — SCREENSHOT 1: Desktop Main View]**
-> Take a full-bleed `1920x914` screenshot of the default **Milky Way** sky with the sample constellation (`Zihin Atlası` / `Mind Atlas`) open.
-> Existing preview: <img width="1920" height="914" alt="Nodenote 3D Workspace" src="https://github.com/user-attachments/assets/445b1304-fbf9-4b5e-8e9c-ce664e9e6d82" />
+### Desktop Main View (Milky Way Default)
+![Nodenote Desktop Main View](.github/screenshots/01-desktop-main.png)
 
-<!-- SCREENSHOT PLACEHOLDER 2: Markdown Editor & Split Preview -->
-> **[TODO — SCREENSHOT 2: Markdown Editor & Split Preview]**
-> Capture the editor open with split preview showing `[[WikiLinks]]`, `#tags`, task checkboxes, and an embedded sketch/image.
+### Unified Inline Note Surface (Preview & Double-Click Edit)
+| Preview Mode (Default) | Inline Edit Mode (Double-Click) |
+| :---: | :---: |
+| ![Inline Preview](.github/screenshots/02-inline-preview.png) | ![Inline Edit](.github/screenshots/03-inline-edit.png) |
 
-<!-- SCREENSHOT PLACEHOLDER 3: Shared Note & Account/Sync Modal -->
-> **[TODO — SCREENSHOT 3: Account Sync & Shared Note Panel]**
-> Capture the **Account & Sync** modal (showing the 3-minute batch countdown / synced badge) and the **Shared Note** panel inside the *Links & color* tab.
+### Account, E2EE Sync & Mobile PWA Diagnostics
+![Account & Sync Modal with Diagnostics Debugger](.github/screenshots/04-account-debugger.png)
 
-<!-- SCREENSHOT PLACEHOLDER 4: Mobile PWA View -->
-> **[TODO — SCREENSHOT 4: Mobile PWA Bottom Sheet]**
-> Capture a `390x844` mobile screenshot showing the responsive dock, Milky Way background, and swipeable note drawer.
-
-<!-- SCREENSHOT PLACEHOLDER 5: Language Switcher (TR / EN) -->
-> **[TODO — SCREENSHOT 5: Turkish / English UI Comparison]**
-> Capture a side-by-side view of the Main Menu showing the `TR | EN` switcher and localized UI.
+### Bilingual UI (`TR | EN`) & Mobile PWA Drawer
+| Turkish Menu & Language Switcher | Mobile PWA Bottom Sheet |
+| :---: | :---: |
+| ![Turkish Menu](.github/screenshots/05-language-menu-tr.png) | ![Mobile PWA](.github/screenshots/06-mobile-pwa.png) |
 
 ---
 
