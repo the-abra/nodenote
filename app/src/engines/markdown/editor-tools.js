@@ -1,4 +1,4 @@
-import { fileImage, imageMarkup, removeImage } from '../../kernel/storage.js';
+import { audioMarkup, fileAudio, fileImage, imageMarkup, removeImage } from '../../kernel/storage.js';
 import { t, speechLang } from '../../kernel/i18n.js';
 import { $ } from '../../kernel/dom.js';
 
@@ -11,11 +11,15 @@ export function attachMediaTools(editor) {
     file.value = '';
   });
   const handleDrop = e => {
-    const image = e.dataTransfer?.files?.[0];
-    if (image?.type.startsWith('image/')) {
+    const file = e.dataTransfer?.files?.[0];
+    if (file?.type.startsWith('image/')) {
       e.preventDefault();
       e.stopPropagation();
-      editor.attach(fileImage(image), image.name);
+      editor.attach(fileImage(file), file.name);
+    } else if (file?.type.startsWith('audio/')) {
+      e.preventDefault();
+      e.stopPropagation();
+      attachAudioPromise(editor, fileAudio(file), file.name);
     }
   };
   const handlePaste = e => {
@@ -31,6 +35,26 @@ export function attachMediaTools(editor) {
   });
   editor.surface.addEventListener('drop', handleDrop);
   editor.textarea.addEventListener('paste', handlePaste);
+}
+
+async function attachAudioPromise(editor, keyPromise, name) {
+  const node = editor.node;
+  try {
+    const key = await keyPromise;
+    if (node !== editor.node || !node) return removeImage(key);
+    const markup = '\n' + audioMarkup(key, name) + '\n';
+    if (editor.mode === 'edit') editor.insert(markup);
+    else {
+      const content = (node.content ?? '') + markup;
+      editor.nodeManager.updateNodeProperties(editor.activeNodeId, { content });
+      editor.textarea.value = content;
+      editor.updateDocStats();
+    }
+    editor.workspace.flush();
+    editor.setMode('preview');
+  } catch {
+    editor.notify(t('storage.invalidMedia'));
+  }
 }
 
 export async function attachImagePromise(editor, keyPromise, name) {
@@ -99,7 +123,7 @@ export function attachSurfaceGestures(editor) {
   let lastTap = 0, lastX = 0, lastY = 0;
   let holdTimer = null, holdX = 0, holdY = 0, holdFired = false;
 
-  const isInteractive = el => Boolean(el.closest('a, button, img, input, .wiki, .md-tag-badge'));
+  const isInteractive = el => Boolean(el.closest('a, button, img, input, audio, .md-audio-card, .wiki, .md-tag-badge'));
 
   // Desktop double-click enters inline edit mode from preview.
   surface.addEventListener('dblclick', e => {

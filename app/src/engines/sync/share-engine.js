@@ -39,12 +39,26 @@ export async function applyIncomingSharedNotes(engine, incoming, targetGraph) {
 
   for (const sn of incoming) {
     try {
+      const cached = engine.meta.sharedCache[sn.id];
+      if (sn.unchanged === true && cached) {
+        const nextMembers = sn.members ?? cached.members ?? [];
+        const membersChanged = JSON.stringify(cached.members ?? []) !== JSON.stringify(nextMembers);
+        cached.owner = sn.owner_username ?? cached.owner;
+        cached.members = nextMembers;
+        const existing = nodesByShared.get(sn.id);
+        if (existing) {
+          existing.sharedOwner = cached.owner;
+          existing.sharedMembers = nextMembers;
+        }
+        if (membersChanged) updatedCount++;
+        continue;
+      }
       const noteKey = await resolveSharedKey(engine, sn);
       if (!noteKey || !sn.payload) continue;
       const payload = await decryptJson(noteKey, sn.payload);
       if (!payload) continue;
 
-      const prev = engine.meta.sharedCache[sn.id];
+      const prev = cached;
       engine.meta.sharedCache[sn.id] = {
         version: Number(sn.version ?? 0),
         owner: sn.owner_username,

@@ -1,12 +1,15 @@
-import * as THREE from 'three';
+import { Mat4, Vec3 } from '../../kernel/math3d.js';
+import { compileProgram, getUniforms, getAttribs, createBuffer, bindAttrib, loadTexture } from './gl-context.js';
 import frontUrl from '../../assets/cirrus.webp';
 import panoramaUrl from '../../assets/cirrus-360.webp';
 import milkyUrl from '../../assets/milky-way-4k.webp';
+import milky2kUrl from '../../assets/milky-way-2k.webp';
 
 export const skySources = {
   cirrus: panoramaUrl,
   front: frontUrl,
-  milky: milkyUrl
+  milky: milkyUrl,
+  milky2k: milky2kUrl
 };
 
 // Angles are fixed in world space. A high-resolution front field preserves
@@ -18,6 +21,10 @@ export const OVERLAP = .12;
 export const frontWidth = aspect => Math.min(1.61, Math.max(.53, aspect * 1.16));
 
 const vertexShader = `
+  attribute vec3 position;
+  attribute vec2 uv;
+  uniform mat4 projectionMatrix;
+  uniform mat4 modelViewMatrix;
   varying vec3 direction;
   varying vec2 atlas;
   void main() {
@@ -64,32 +71,74 @@ const fragmentShader = `
   }
 `;
 
+function buildSphere(radius, wSeg, hSeg, phiStart) {
+  const positions = [], uvs = [], indices = [];
+  for (let iy = 0; iy <= hSeg; iy++) {
+    const v = iy / hSeg;
+    const uOffset = iy === 0 ? 0.5 / wSeg : iy === hSeg ? -0.5 / wSeg : 0;
+    const theta = v * Math.PI;
+    const sinT = Math.sin(theta), cosT = Math.cos(theta);
+    for (let ix = 0; ix <= wSeg; ix++) {
+      const u = ix / wSeg;
+      const phi = phiStart + u * Math.PI * 2;
+      positions.push(-radius * Math.cos(phi) * sinT, radius * cosT, radius * Math.sin(phi) * sinT);
+      uvs.push(u + uOffset, 1 - v);
+    }
+  }
+  for (let iy = 0; iy < hSeg; iy++) {
+    for (let ix = 0; ix < wSeg; ix++) {
+      const a = iy * (wSeg + 1) + ix + 1;
+      const b = iy * (wSeg + 1) + ix;
+      const c = (iy + 1) * (wSeg + 1) + ix;
+      const d = (iy + 1) * (wSeg + 1) + ix + 1;
+      if (iy !== 0) indices.push(a, b, d);
+      if (iy !== hSeg - 1) indices.push(b, c, d);
+    }
+  }
+  return {
+    positions: new Float32Array(positions),
+    uvs: new Float32Array(uvs),
+    indices: new Uint16Array(indices)
+  };
+}
+
 export class SkyDome {
-  constructor(scene, wake) {
+  constructor(gl, wake, lite = false) {
+    this.gl = gl;
     this.wake = wake;
-    this.uniforms = {panorama:{value:null},front:{value:null},milkyWay:{value:false},fieldWidth:{value:1.61}};
-    this.loader = new THREE.TextureLoader();
+    this.lite = lite;
+    this.uniforms = { panorama: { value: null }, front: { value: null }, milkyWay: { value: false }, fieldWidth: { value: 1.61 } };
     this.maps = {};
-    // phiStart places the rear join at +Z. The camera starts facing -Z.
-    this.mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(48000,128,64,Math.PI*.5),
-      new THREE.ShaderMaterial({
-        vertexShader, fragmentShader, uniforms:this.uniforms,
-        side:THREE.BackSide, depthWrite:false, depthTest:false
-      })
-    );
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -100;
-    scene.add(this.mesh);
+    this.mesh = {
+      visible: true,
+      position: new Vec3(),
+      geometry: { parameters: { phiLength: Math.PI * 2, thetaLength: Math.PI } }
+    };
+    this._mv = new Mat4();
+    this._translate = new Mat4();
+
+    this.program = compileProgram(gl, vertexShader, fragmentShader);
+    if (!this.program) return;
+    this._u = getUniforms(gl, this.program, ['projectionMatrix', 'modelViewMatrix', 'panorama', 'front', 'milkyWay', 'fieldWidth']);
+    const attribs = getAttribs(gl, this.program, ['position', 'uv']);
+    const geo = buildSphere(48000, lite ? 32 : 64, lite ? 16 : 32, Math.PI * 0.5);
+    this.indexCount = geo.indices.length;
+
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    const posBuf = createBuffer(gl, gl.ARRAY_BUFFER, geo.positions);
+    const uvBuf = createBuffer(gl, gl.ARRAY_BUFFER, geo.uvs);
+    createBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, geo.indices);
+    bindAttrib(gl, attribs.position, posBuf, 3);
+    bindAttrib(gl, attribs.uv, uvBuf, 2);
+    gl.bindVertexArray(null);
   }
 
   texture(name) {
     if (!this.maps[name]) {
-      const map = this.loader.load(skySources[name],this.wake);
-      map.wrapS = name === 'milky' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-      map.generateMipmaps = false;
-      map.minFilter = THREE.LinearFilter;
-      this.maps[name] = map;
+      const src = this.lite && name === 'milky' ? skySources.milky2k : skySources[name];
+      const wrapS = name === 'milky' ? this.gl.REPEAT : this.gl.CLAMP_TO_EDGE;
+      this.maps[name] = loadTexture(this.gl, src, wrapS, this.wake);
     }
     return this.maps[name];
   }
@@ -102,11 +151,42 @@ export class SkyDome {
     if (name !== 'cirrus' && this.maps.front) {
       this.maps.front.dispose();
       delete this.maps.front;
+      this.uniforms.front.value = null;
     }
     if (name !== 'cirrus' && this.maps.cirrus) {
       this.maps.cirrus.dispose();
       delete this.maps.cirrus;
     }
   }
-}
 
+  draw(gl, camera) {
+    if (!this.mesh.visible || !this.program || !this.uniforms.panorama.value) return 0;
+    this._translate.identity().setPosition(this.mesh.position);
+    this._mv.multiplyMatrices(camera.matrixWorldInverse, this._translate);
+
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    gl.uniformMatrix4fv(this._u.projectionMatrix, false, camera.projectionMatrix.elements);
+    gl.uniformMatrix4fv(this._u.modelViewMatrix, false, this._mv.elements);
+    gl.uniform1i(this._u.milkyWay, this.uniforms.milkyWay.value ? 1 : 0);
+    gl.uniform1f(this._u.fieldWidth, this.uniforms.fieldWidth.value);
+
+    const pano = this.uniforms.panorama.value;
+    const front = this.uniforms.front.value || pano;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, pano.handle);
+    gl.uniform1i(this._u.panorama, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, front.handle);
+    gl.uniform1i(this._u.front, 1);
+
+    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+    return 1;
+  }
+}

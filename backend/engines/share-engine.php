@@ -12,12 +12,15 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
     $peerWrapped = $body['recipient_wrapped_key'] ?? null;
     $cipher = valid_cipher_payload($body['payload'] ?? null);
 
+    $ownerWrappedJson = is_array($ownerWrapped) ? json_encode($ownerWrapped, JSON_UNESCAPED_SLASHES) : '';
+    $peerWrappedJson = is_array($peerWrapped) ? json_encode($peerWrapped, JSON_UNESCAPED_SLASHES) : '';
+
     if (
         !preg_match('/^[a-zA-Z0-9_-]{6,64}$/', $sharedId) ||
         $recipientId <= 0 ||
         $recipientId === $userId ||
-        !is_array($ownerWrapped) ||
-        !is_array($peerWrapped) ||
+        $ownerWrappedJson === '' || strlen($ownerWrappedJson) > 4096 ||
+        $peerWrappedJson === '' || strlen($peerWrappedJson) > 4096 ||
         !$cipher
     ) {
         json_out(['ok' => false, 'error' => 'invalid_payload'], 400);
@@ -30,37 +33,45 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
     }
 
     $now = now_ms();
-    $noteStmt = $pdo->prepare('SELECT owner_id, version FROM shared_notes WHERE id = ? LIMIT 1');
-    $noteStmt->execute([$sharedId]);
-    $existing = $noteStmt->fetch();
+    $pdo->beginTransaction();
+    try {
+        $noteStmt = $pdo->prepare('SELECT owner_id, version FROM shared_notes WHERE id = ? LIMIT 1');
+        $noteStmt->execute([$sharedId]);
+        $existing = $noteStmt->fetch();
 
-    if (!$existing) {
-        $ins = $pdo->prepare(
-            'INSERT INTO shared_notes (id, owner_id, version, iv, ciphertext, updated_at, updated_by)
-             VALUES (?, ?, 1, ?, ?, ?, ?)'
-        );
-        $ins->execute([$sharedId, $userId, $cipher['iv'], $cipher['ct'], $now, $username]);
-        $version = 1;
-        $ownerId = $userId;
-    } else {
-        $mem = $pdo->prepare('SELECT 1 FROM shared_note_members WHERE shared_note_id = ? AND user_id = ? LIMIT 1');
-        $mem->execute([$sharedId, $userId]);
-        if (!$mem->fetch()) {
-            json_out(['ok' => false, 'error' => 'forbidden'], 403);
+        if (!$existing) {
+            $ins = $pdo->prepare(
+                'INSERT INTO shared_notes (id, owner_id, version, iv, ciphertext, updated_at, updated_by)
+                 VALUES (?, ?, 1, ?, ?, ?, ?)'
+            );
+            $ins->execute([$sharedId, $userId, $cipher['iv'], $cipher['ct'], $now, $username]);
+            $version = 1;
+            $ownerId = $userId;
+        } else {
+            $mem = $pdo->prepare('SELECT 1 FROM shared_note_members WHERE shared_note_id = ? AND user_id = ? LIMIT 1');
+            $mem->execute([$sharedId, $userId]);
+            if (!$mem->fetch()) {
+                $pdo->rollBack();
+                json_out(['ok' => false, 'error' => 'forbidden'], 403);
+            }
+            $version = (int)$existing['version'] + 1;
+            $ownerId = (int)$existing['owner_id'];
+            $upd = $pdo->prepare('UPDATE shared_notes SET version = ?, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?');
+            $upd->execute([$version, $cipher['iv'], $cipher['ct'], $now, $username, $sharedId]);
         }
-        $version = (int)$existing['version'] + 1;
-        $ownerId = (int)$existing['owner_id'];
-        $upd = $pdo->prepare('UPDATE shared_notes SET version = ?, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?');
-        $upd->execute([$version, $cipher['iv'], $cipher['ct'], $now, $username, $sharedId]);
-    }
 
-    $upsertMember = $pdo->prepare(
-        'INSERT INTO shared_note_members (shared_note_id, user_id, wrapped_key_json, added_at)
-         VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE wrapped_key_json = VALUES(wrapped_key_json)'
-    );
-    $upsertMember->execute([$sharedId, $userId, json_encode($ownerWrapped, JSON_UNESCAPED_SLASHES), $now]);
-    $upsertMember->execute([$sharedId, $recipientId, json_encode($peerWrapped, JSON_UNESCAPED_SLASHES), $now]);
+        $upsertMember = $pdo->prepare(
+            'INSERT INTO shared_note_members (shared_note_id, user_id, wrapped_key_json, added_at)
+             VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE wrapped_key_json = VALUES(wrapped_key_json)'
+        );
+        $upsertMember->execute([$sharedId, $userId, $ownerWrappedJson, $now]);
+        $upsertMember->execute([$sharedId, $recipientId, $peerWrappedJson, $now]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
 
     $ownerStmt = $pdo->prepare('SELECT username FROM users WHERE id = ? LIMIT 1');
     $ownerStmt->execute([$ownerId]);
@@ -101,10 +112,17 @@ function handle_unshare_note(PDO $pdo, array $user, array $body): void
         json_out(['ok' => false, 'error' => 'forbidden'], 403);
     }
 
-    $pdo->prepare('DELETE FROM shared_note_members WHERE shared_note_id = ? AND user_id = ?')->execute([$sharedId, $targetId]);
-    $members = fetch_shared_members($pdo, [$sharedId])[$sharedId] ?? [];
-    if (!$members) {
-        $pdo->prepare('DELETE FROM shared_notes WHERE id = ?')->execute([$sharedId]);
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM shared_note_members WHERE shared_note_id = ? AND user_id = ?')->execute([$sharedId, $targetId]);
+        $members = fetch_shared_members($pdo, [$sharedId])[$sharedId] ?? [];
+        if (!$members) {
+            $pdo->prepare('DELETE FROM shared_notes WHERE id = ?')->execute([$sharedId]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
     }
     json_out(['ok' => true, 'members' => $members]);
 }

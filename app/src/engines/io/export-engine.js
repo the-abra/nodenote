@@ -1,4 +1,4 @@
-import { collectImages, fileImage, imageMarkup, isImage, mediaKeys, removeImage, saveImage } from '../../kernel/storage.js';
+import { audioMarkup, collectImages, fileAudio, fileImage, imageMarkup, isMedia, mediaKeys, removeImage, saveMedia } from '../../kernel/storage.js';
 import { parseGraph } from '../../kernel/graph-schema.js';
 import { getLang, t } from '../../kernel/i18n.js';
 import { layoutPositions } from '../graph/layout-engine.js';
@@ -17,7 +17,7 @@ function download(name, type, text) {
 }
 
 function replaceKeys(content, images, embed = false) {
-  return content.replace(/(?:localmedia:|media:\/\/)(media_(?:img|sketch)_[a-zA-Z0-9_-]+)/g,
+  return content.replace(/(?:localmedia:|media:\/\/)(media_(?:img|sketch|audio)_[a-zA-Z0-9_-]+)/g,
     (src, key) => images[key] ? (embed ? images[key] : 'localmedia:' + images[key]) : src);
 }
 
@@ -95,7 +95,7 @@ export class ExportEngine {
 <style>
 body{max-width:46rem;margin:auto;padding:2rem;color:#e4edf6;background:#070f1c;font:16px/1.65 system-ui;overflow-wrap:anywhere}
 h1,h2{letter-spacing:-.04em}h2,a{color:#8df4e8}article{padding:2rem 0;border-top:1px solid #ffffff26}
-img,table{max-width:100%}img{background:#111c2c}pre,table{padding:1rem;overflow:auto;background:#15233a}
+img,table{max-width:100%}img{background:#111c2c}audio{width:100%;margin:.4rem 0}pre,table{padding:1rem;overflow:auto;background:#15233a}
 nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration:line-through}
 </style><body><h1>Nodenote</h1>${documents.join('\n')}</body></html>`);
       this.notify(t('export.htmlReady'));
@@ -114,8 +114,9 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
       for (const key of mediaKeys(JSON.stringify(data.nodes))) {
         const value = data.media?.[key];
         if (!value) continue;
-        if (!isImage(value)) throw new Error(t('storage.invalidImage'));
-        staged[key] = await saveImage(value, key.startsWith('media_sketch_') ? 'sketch' : 'img');
+        if (!isMedia(value)) throw new Error(t('storage.invalidMedia'));
+        const kind = key.startsWith('media_sketch_') ? 'sketch' : key.startsWith('media_audio_') ? 'audio' : 'img';
+        staged[key] = await saveMedia(value, kind);
       }
       for (const n of data.nodes) n.content = replaceKeys(n.content ?? '', staged);
       if (!this.workspace.replace(data)) throw new Error(t('storage.writeError'));
@@ -141,6 +142,7 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
           const title = file.name.replace(/\.[^/.]+$/, '');
           if (/\.(?:md|markdown|txt)$/i.test(file.name)) additions.push({ title, content: await file.text() });
           else if (file.type.startsWith('image/')) additions.push({ title, content: imageMarkup(await fileImage(file), file.name) });
+          else if (file.type.startsWith('audio/')) additions.push({ title, content: audioMarkup(await fileAudio(file), file.name) });
         }
         if (!additions.length) return this.notify(t('export.unsupportedFile'));
         const batch = !manager.nodes.size && additions.length > 2;

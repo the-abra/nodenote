@@ -1,14 +1,16 @@
-import * as THREE from 'three';
+import { Vec3, Vec4 } from '../../kernel/math3d.js';
 import { colors, tagList, uid, placeExample } from '../../kernel/atlas.js';
 import { icon } from '../../kernel/icons.js';
 import { t } from '../../kernel/i18n.js';
 import { layoutPositions } from './layout-engine.js';
 import { bindNodeInteractions } from './node-interact.js';
 
-const hit = new THREE.Vector3();
-const clip = new THREE.Vector4();
-const cameraRight = new THREE.Vector3();
-const cameraUp = new THREE.Vector3();
+const hit = new Vec3();
+const clip = new Vec4();
+const cameraRight = new Vec3();
+const cameraUp = new Vec3();
+const _candidate = new Vec3();
+const _pos = new Vec3();
 
 export class NodeEngine {
   constructor(sceneManager, onStateChanged, audioManager, notify) {
@@ -35,8 +37,8 @@ export class NodeEngine {
     const scale = Math.max(.5, Math.min(1.5, controls.getDistance() / 860));
     cameraRight.setFromMatrixColumn(camera.matrixWorld, 0);
     cameraUp.setFromMatrixColumn(camera.matrixWorld, 1);
-    const candidate = new THREE.Vector3();
-    const pos = new THREE.Vector3();
+    const candidate = _candidate;
+    const pos = _pos;
     let best = -Infinity;
     for (let i = 0; i < 75; i++) {
       const angle = i * 2.39996;
@@ -105,8 +107,11 @@ export class NodeEngine {
     button.style.setProperty('--node-color', colors[node.color].light);
     button.classList.toggle('pinned', node.isBookmarked);
     button.classList.toggle('shared', Boolean(node.sharedId));
-    const svgEl = label.querySelector('svg');
-    if (svgEl) svgEl.outerHTML = icon(node.glyph);
+    if (node.view.glyph !== node.glyph) {
+      const svgEl = label.querySelector('svg');
+      if (svgEl) svgEl.outerHTML = icon(node.glyph);
+      node.view.glyph = node.glyph;
+    }
   }
 
   updateNodeProperties(id, props, debounce = false) {
@@ -281,10 +286,12 @@ export class NodeEngine {
       const btn = v.button;
       if (v.shown !== shown) { v.shown = shown; btn.hidden = !shown; }
       if (!shown) continue;
-      btn.style.transform = `translate3d(${v.x.toFixed(2)}px, ${v.y.toFixed(2)}px, 0) translate(-50%,-50%)`;
+      const nextTransform = `translate3d(${v.x.toFixed(2)}px, ${v.y.toFixed(2)}px, 0) translate(-50%,-50%)`;
+      if (v.lastTransform !== nextTransform) { v.lastTransform = nextTransform; btn.style.transform = nextTransform; }
       const half = Math.round(v.hitRadius * 2) * .5;
       if (v.halfSize !== half) { v.halfSize = half; btn.style.setProperty('--radius', half + 'px'); }
-      btn.style.zIndex = v.active ? 99999 : Math.max(0, 80000 - Math.round(v.z));
+      const nextZ = v.active ? 99999 : Math.max(0, 80000 - Math.round(v.z));
+      if (v.lastZ !== nextZ) { v.lastZ = nextZ; btn.style.zIndex = nextZ; }
       if (named !== v.named) { v.label.hidden = !named; v.named = named; }
       if (named) labels.push(v);
     }

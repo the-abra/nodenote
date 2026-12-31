@@ -1,25 +1,25 @@
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Mat4, PerspectiveCamera, Vec3, clamp } from '../../kernel/math3d.js';
+import { OrbitControls } from './orbit-controls.js';
 import { NodeRenderer } from './node-shader.js';
 import { SkyDome, frontWidth } from './sky-engine.js';
-import { createStars } from './starfield.js';
+import { Starfield } from './starfield.js';
 import { Filaments } from './filament-shader.js';
 import { CanvasAtlas } from './canvas-fallback.js';
 import { placeExample } from '../../kernel/atlas.js';
+import { isLowPower } from '../../kernel/perf.js';
 
-const origin = new THREE.Vector3();
-const min = new THREE.Vector3(), max = new THREE.Vector3();
-const offset = new THREE.Vector3();
+const origin = new Vec3();
+const min = new Vec3(), max = new Vec3();
+const offset = new Vec3();
 const field = Math.tan(22 * Math.PI / 180);
 
 export class Scene3DManager {
   constructor(prefs) {
     this.prefs = prefs;
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(44, 1, .5, 80000);
+    this.camera = new PerspectiveCamera(44, 1, .5, 80000);
     this.camera.position.set(0, 0, 1000);
     this.homeDistance = 1000;
-    this.homeTarget = new THREE.Vector3();
+    this.homeTarget = new Vec3();
     this.canvas = document.createElement('canvas');
     document.querySelector('#webgl-container').append(this.canvas);
     this.zoomLabel = document.querySelector('#zoom-value');
@@ -28,17 +28,23 @@ export class Scene3DManager {
     this.clock = 0;
     this.lastFrame = 0;
     this.frame = 0;
-    this.projection = new THREE.Matrix4();
+    this.projection = new Mat4();
 
-    const gl = this.canvas.getContext('webgl2', { antialias: true, alpha: true });
+    this.lite = isLowPower();
+    const gl = this.canvas.getContext('webgl2', {
+      antialias: !this.lite,
+      alpha: false,
+      powerPreference: this.lite ? 'low-power' : 'default'
+    });
     if (gl) {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, context: gl, alpha: true, antialias: true });
-      this.sky = new SkyDome(this.scene, this.wake);
-      this.stars = createStars();
-      this.scene.add(this.stars);
-      this.cores = new NodeRenderer(this.scene);
-      this.filaments = new Filaments(this.scene);
-      this.canvas.addEventListener('webglcontextlost', () => { this.lost = true; });
+      this.gl = gl;
+      this.renderer = { info: { render: { calls: 0 } } };
+      gl.clearColor(3 / 255, 6 / 255, 11 / 255, 1);
+      this.sky = new SkyDome(gl, this.wake, this.lite);
+      this.stars = new Starfield(gl, this.lite);
+      this.cores = new NodeRenderer(gl, this.lite);
+      this.filaments = new Filaments(gl, this.lite);
+      this.canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
       this.canvas.addEventListener('webglcontextrestored', () => {
         this.lost = false;
         this.invalidate();
@@ -52,8 +58,7 @@ export class Scene3DManager {
     Object.assign(this.controls, {
       enableDamping: true, dampingFactor: .12,
       minDistance: 85, maxDistance: 30000, rotateSpeed: .61,
-      autoRotateSpeed: .54, zoomSpeed: .89,
-      mouseButtons: {LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE}
+      autoRotateSpeed: .54, zoomSpeed: .89
     });
     this.controls.addEventListener('start', () => {
       this.flight = null;
@@ -73,13 +78,24 @@ export class Scene3DManager {
   }
 
   resize() {
+    // Skip expensive WebGL resize/focus while the fullscreen mobile editor is open (soft keyboard animation).
+    if (this.lite && this.nodeManager?.markdownModal?.activeNodeId && this.nodeManager.markdownModal.mode === 'edit') {
+      this.deferredResize = true;
+      return;
+    }
+    this.deferredResize = false;
     const width = this.width = window.innerWidth;
     const height = this.height = window.innerHeight;
-    const ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(3700000 / (width*height)));
+    const maxDpr = this.lite ? 1 : 2;
+    const maxPx = this.lite ? 1100000 : 3700000;
+    const ratio = Math.min(devicePixelRatio || 1, maxDpr, Math.sqrt(maxPx / (width * height)));
     this.camera.setViewOffset(width, height, 0, Math.round(height * .033), width, height);
-    if (this.renderer) {
-      this.renderer.setPixelRatio(ratio);
-      this.renderer.setSize(width, height);
+    if (this.gl) {
+      this.canvas.width = Math.round(width * ratio);
+      this.canvas.height = Math.round(height * ratio);
+      this.canvas.style.width = width + 'px';
+      this.canvas.style.height = height + 'px';
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       this.sky.uniforms.fieldWidth.value = frontWidth(this.camera.aspect);
       this.stars.material.uniforms.ratio.value = ratio;
       this.cores.uniforms.viewport.value.set(width, height);
@@ -88,18 +104,18 @@ export class Scene3DManager {
       this.fallback.resize(width, height, ratio);
     }
     if (this.nodeManager) {
-      const inOverview = this.controls.target.distanceTo(this.homeTarget) < 1 && Math.abs(this.controls.getDistance()-this.homeDistance) < 1;
+      const inOverview = this.controls.target.distanceTo(this.homeTarget) < 1 && Math.abs(this.controls.getDistance() - this.homeDistance) < 1;
       if (this.nodeManager.framed) placeExample(this.nodeManager.nodes, width, height);
       this.measureHome();
-      if (this.nodeManager.markdownModal?.node) this.focus(this.nodeManager.markdownModal.node,0);
+      if (this.nodeManager.markdownModal?.node) this.focus(this.nodeManager.markdownModal.node, 0);
       else if (inOverview) this.home(false);
       this.invalidate();
     }
   }
 
   measureHome() {
-    const {nodes, framed} = this.nodeManager;
-    const center = this.homeTarget.set(0,0,0);
+    const { nodes, framed } = this.nodeManager;
+    const center = this.homeTarget.set(0, 0, 0);
     if (framed || !nodes.size) {
       this.homeDistance = 1000;
     } else {
@@ -114,8 +130,8 @@ export class Scene3DManager {
       for (const node of nodes.values()) {
         const r = node.view.radius * 1.22;
         offset.subVectors(node.position, center);
-        const dx = (Math.abs(offset.x)+r) / (field * this.camera.aspect * .75);
-        const dy = (Math.abs(offset.y)+r) / (field * .61);
+        const dx = (Math.abs(offset.x) + r) / (field * this.camera.aspect * .75);
+        const dy = (Math.abs(offset.y) + r) / (field * .61);
         distance = Math.max(distance, offset.z + Math.max(dx, dy));
       }
       this.homeDistance = distance;
@@ -127,7 +143,7 @@ export class Scene3DManager {
     this.returnPose = null;
     this.measureHome();
     const target = this.homeTarget.clone();
-    this.flyCameraTo(target.clone().add(new THREE.Vector3(0,0,this.homeDistance)), target, animate ? 650 : 0);
+    this.flyCameraTo(target.clone().add(new Vec3(0, 0, this.homeDistance)), target, animate ? 650 : 0);
   }
 
   flyCameraTo(position, target = origin, duration = 710) {
@@ -149,7 +165,7 @@ export class Scene3DManager {
     const target = this.controls.target.clone();
     const ray = this.camera.position.clone().sub(target);
     const distance = this.flight?.to.distanceTo(this.flight.target) ?? ray.length();
-    ray.setLength(THREE.MathUtils.clamp(distance * factor, this.controls.minDistance, this.controls.maxDistance));
+    ray.setLength(clamp(distance * factor, this.controls.minDistance, this.controls.maxDistance));
     this.flyCameraTo(ray.add(target), target, 260);
   }
 
@@ -158,34 +174,34 @@ export class Scene3DManager {
     const sheet = this.width <= 850;
     if (inspecting && !this.returnPose) {
       this.returnPose = {
-        position:this.camera.position.clone(), target:this.controls.target.clone(),
-        inOverview:this.controls.target.distanceTo(this.homeTarget) < 1 && Math.abs(this.controls.getDistance()-this.homeDistance) < 1
+        position: this.camera.position.clone(), target: this.controls.target.clone(),
+        inOverview: this.controls.target.distanceTo(this.homeTarget) < 1 && Math.abs(this.controls.getDistance() - this.homeDistance) < 1
       };
     }
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    const target = new THREE.Vector3().copy(node.position);
+    const target = new Vec3().copy(node.position);
     let area = Math.min(this.width, this.height);
     let shift = 0;
     if (inspecting) {
       const panel = document.querySelector('#markdown-modal');
       if (sheet) {
-        area = Math.max(96, this.height-panel.offsetHeight);
-        shift = this.height*.467 - (area+22)*.5;
+        area = Math.max(96, this.height - panel.offsetHeight);
+        shift = this.height * .467 - (area + 22) * .5;
       } else {
-        area = Math.min(this.height,this.width-panel.offsetWidth-36);
-        shift = panel.offsetWidth*.5 + 9;
-        this.readingWidth = this.width-panel.offsetWidth-18;
-        document.body.style.setProperty('--reading-width',this.readingWidth+'px');
+        area = Math.min(this.height, this.width - panel.offsetWidth - 36);
+        shift = panel.offsetWidth * .5 + 9;
+        this.readingWidth = this.width - panel.offsetWidth - 18;
+        document.body.style.setProperty('--reading-width', this.readingWidth + 'px');
       }
     }
-    const scale = area/this.height;
+    const scale = area / this.height;
     // The phone drawer leaves a shallow strip. Use its height so opening a
     // well-connected note still enlarges it, with room for the outer arcs.
     const size = inspecting && sheet ? 3.75 : 9.2;
-    const distance = Math.max(this.controls.minDistance,node.view.radius * size / scale);
+    const distance = Math.max(this.controls.minDistance, node.view.radius * size / scale);
     if (inspecting) {
       const axis = sheet ? 1 : 0;
-      target.addScaledVector(offset.setFromMatrixColumn(this.camera.matrixWorld,axis),
+      target.addScaledVector(offset.setFromMatrixColumn(this.camera.matrixWorld, axis),
         (sheet ? -1 : 1) * shift * 2 * field * distance / this.height);
     }
     this.flyCameraTo(dir.multiplyScalar(distance).add(target), target, duration);
@@ -196,7 +212,7 @@ export class Scene3DManager {
     if (!pose) return;
     this.returnPose = null;
     if (pose.inOverview) this.home();
-    else this.flyCameraTo(pose.position,pose.target,540);
+    else this.flyCameraTo(pose.position, pose.target, 540);
   }
 
   // On a stationary camera the GPU animates the materials. The CPU can skip
@@ -229,8 +245,8 @@ export class Scene3DManager {
     const motion = this.prefs.motion;
     this.controls.autoRotate = this.prefs.spin && motion && !this.flight && !nm.hoverId && !nm.markdownModal?.activeNodeId && !nm.drag;
     const active = this.moving || this.dirty || this.flight || nm.arrangement || nm.growing.size || this.controls.autoRotate;
-    const idle = motion && nm.nodes.size > 0;
-    const interval = this.fallback ? 48 : nm.nodes.size > 160 ? 30 : 15;
+    const idle = !this.lite && motion && nm.nodes.size > 0;
+    const interval = this.fallback ? 48 : this.lite ? 60 : nm.nodes.size > 160 ? 30 : 15;
     if (!active && (!idle || delta < interval)) {
       if (idle) this.request();
       return;
@@ -241,8 +257,8 @@ export class Scene3DManager {
     this.lastFrame = now;
     if (this.flight) {
       const f = this.flight;
-      const t = motion ? Math.min(1, Math.max(0, (now-f.start)/f.duration)) : 1;
-      const ease = t*t*(3-2*t);
+      const t = motion ? Math.min(1, Math.max(0, (now - f.start) / f.duration)) : 1;
+      const ease = t * t * (3 - 2 * t);
       this.camera.position.lerpVectors(f.from, f.to, ease);
       this.controls.target.lerpVectors(f.look, f.target, ease);
       if (t === 1) this.flight = null;
@@ -272,17 +288,23 @@ export class Scene3DManager {
         this.zoomLabel.textContent = pct + '%';
         this.zoom = pct;
       }
-      if (this.renderer) this.sky.mesh.position.copy(this.camera.position);
+      if (this.gl) this.sky.mesh.position.copy(this.camera.position);
     }
-    if (this.renderer) {
+    if (this.gl) {
       this.stars.material.uniforms.time.value = this.clock;
       this.cores.uniforms.time.value = this.clock;
       this.filaments.uniforms.time.value = this.clock;
-      this.renderer.render(this.scene, this.camera);
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+      let calls = 0;
+      calls += this.sky.draw(this.gl, this.camera);
+      calls += this.stars.draw(this.gl, this.camera, this.clock, this.stars.material.uniforms.ratio.value);
+      calls += this.filaments.draw(this.gl, this.camera, this.clock, this.width, this.height);
+      calls += this.cores.draw(this.gl, this.camera, this.clock, this.width, this.height);
+      this.renderer.info.render.calls = calls;
     } else {
       this.fallback.draw(this);
     }
     if (this.moving || this.flight || nm.arrangement || nm.growing.size || idle || this.controls.autoRotate) this.request();
   }
 }
-

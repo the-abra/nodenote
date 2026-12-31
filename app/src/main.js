@@ -16,7 +16,10 @@ import { icon, initIcons } from './kernel/icons.js';
 import { colors } from './kernel/atlas.js';
 import { $, ask, notify } from './kernel/dom.js';
 import { onLangChange, setLang, t } from './kernel/i18n.js';
+import { applyPerfClass, bindVisualViewport } from './kernel/perf.js';
 
+applyPerfClass();
+bindVisualViewport();
 initIcons();
 const prefs = preferences();
 setLang(prefs.lang, false);
@@ -156,7 +159,10 @@ const actions = {
   zoomIn: () => scene.zoom(.78), zoomOut: () => scene.zoom(1 / .78),
   closePanel, focusMode, connect, account: () => authModal.open(),
   clearFilter: () => notes.clearTagFilter(), create: () => notes.newNote(),
-  search: () => search.open(), closeSearch: () => search.hideResults(),
+  search: () => {
+    if (document.body.classList.contains('focus-mode')) focusMode();
+    search.open();
+  }, closeSearch: () => search.hideResults(),
   cancelConnect: () => links.cancelConnecting(),
   undoLayout: () => { $('undo-layout').classList.add('hidden'); notes.undoLayout(); },
   personal: () => switchSpace('personal'), sample: () => switchSpace('sample'),

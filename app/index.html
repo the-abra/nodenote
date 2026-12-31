@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#03060b">
   <meta name="description" content="Connect your notes inside a 3D star map with Nodenote.">
   <meta name="mobile-web-app-capable" content="yes">
@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="manifest" href="./manifest.json" crossorigin="use-credentials">
   <link rel="stylesheet" href="/src/styles/base.css">
+  <link rel="stylesheet" href="/src/styles/mobile.css">
 </head>
 <body>
   <main id="canvas-container" data-i18n-aria-label="app.canvasLabel" aria-label="3D note map">
@@ -44,7 +45,7 @@
     </div>
 
     <div class="mast-tools">
-      <button class="account-btn" id="btn-account" data-action="account" data-i18n-title="menu.account" data-i18n-aria-label="menu.account"><i data-icon="user"></i><span data-i18n="sync.statusGuest">Guest</span></button>
+      <button class="account-btn" id="btn-account" data-action="account" data-i18n-title="menu.account" data-i18n-aria-label="menu.account"><i data-icon="cloud"></i><span data-i18n="sync.statusGuest">Guest</span></button>
       <button class="icon-btn" id="bookmarks-bar" data-panel="index-panel" data-pins data-i18n-title="app.bookmarks" data-i18n-aria-label="app.bookmarks"><i data-icon="bookmark"></i></button>
       <button class="icon-btn" id="fullscreen" data-action="fullscreen" data-i18n-title="app.fullscreen" data-i18n-aria-label="app.fullscreen"><i data-icon="expand"></i></button>
       <span class="rule"></span>
@@ -83,6 +84,7 @@
     <button class="dock-btn create" data-action="create" id="btn-add-node" data-i18n-title="app.dockNewNoteTitle"><span class="knob"><i data-icon="add"></i></span><span data-i18n="app.dockNewNote">New note</span></button>
     <button class="dock-btn" data-panel="layout-panel" id="btn-auto-organize"><i data-icon="orbit"></i><span data-i18n="app.dockLayout">Layout</span></button>
     <button class="dock-btn" data-panel="view-panel" id="btn-view"><i data-icon="view"></i><span data-i18n="app.dockView">View</span></button>
+    <button class="dock-btn mobile-only" data-panel="main-menu" id="btn-mobile-menu" data-i18n-aria-label="app.menu"><i data-icon="menu"></i><span data-i18n="app.menu">Menu</span></button>
   </nav>
 
   <section id="media-player-wrapper" class="player paused" data-i18n-aria-label="app.musicAria">
@@ -110,6 +112,9 @@
 
   <section class="panel hidden" id="main-menu" data-i18n-aria-label="app.menu">
     <h2 data-i18n="menu.workspace">Workspace</h2>
+    <button class="row mobile-only" data-action="search"><i data-icon="search"></i><span data-i18n="app.searchOpen">Search notes</span></button>
+    <button class="row mobile-only" data-panel="space-panel"><i data-icon="globe"></i><span data-i18n="space.heading">Universes</span><i data-icon="right"></i></button>
+    <button class="row mobile-only" data-panel="layout-panel"><i data-icon="orbit"></i><span data-i18n="app.dockLayout">Layout</span><i data-icon="right"></i></button>
     <button class="row" data-action="account"><i data-icon="cloud"></i><span data-i18n="menu.account">Account &amp; sync</span></button>
     <div class="lang-row"><span data-i18n="menu.language">Language</span><div class="segments"><button data-lang="tr">TR</button><button data-lang="en">EN</button></div></div>
     <div class="panel-divider"></div>
@@ -197,6 +202,7 @@
       <span class="note-dot"></span>
       <span id="shared-node-badge" class="shared-pill hidden" data-i18n="note.sharedBadge">Shared</span>
       <span id="auto-save-badge" aria-live="polite" data-i18n="editor.saved">Saved</span>
+      <button class="icon-btn" id="btn-voice-record" data-i18n-title="voice.recordTitle" data-i18n-aria-label="voice.recordTitle"><i data-icon="audio"></i></button>
       <button class="icon-btn" id="btn-toggle-edit" data-i18n-title="editor.editMode" data-i18n-aria-label="editor.editMode" aria-pressed="false"><i data-icon="pen"></i></button>
       <button class="icon-btn" id="btn-bookmark-node" data-i18n-aria-label="ctx.bookmark" data-i18n-title="ctx.bookmark" aria-pressed="false"><i data-icon="bookmark"></i></button>
       <button class="icon-btn" id="btn-close-modal" data-i18n-aria-label="editor.close" data-i18n-title="editor.closeTitle"><i data-icon="close"></i></button>
@@ -256,6 +262,33 @@
     <div class="sketch-toolbar">
       <button class="btn" id="sketch-btn-clear" data-i18n="editor.sketchClear">Clear</button>
       <button class="btn primary" id="sketch-btn-save" data-i18n="editor.sketchSave">Insert note</button>
+    </div>
+  </dialog>
+
+  <dialog id="voice-modal" class="voice-dialog">
+    <div class="panel-head"><h3 data-i18n="voice.modalTitle">Voice note</h3><button class="icon-btn" id="voice-btn-close" data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
+    <div class="segments voice-presets">
+      <button type="button" data-voice-preset="opus32" aria-pressed="false">32k</button>
+      <button type="button" data-voice-preset="opus40" aria-pressed="true">40k</button>
+      <button type="button" data-voice-preset="opus48" aria-pressed="false">48k</button>
+      <button type="button" data-voice-preset="dual" aria-pressed="false" data-i18n="voice.presetDual">HQ+Opus</button>
+    </div>
+    <p id="voice-spec" class="voice-spec"></p>
+    <div id="voice-error" class="auth-error hidden" role="alert"></div>
+    <div class="voice-stage">
+      <div class="voice-meter"><div id="voice-meter-fill" class="voice-meter-fill"></div></div>
+      <div class="voice-readout"><span id="voice-timer" class="voice-timer">00:00</span><span id="voice-live-size" class="voice-live-size"></span></div>
+      <button type="button" id="voice-btn-toggle" class="btn voice-rec-btn" data-recording="false"><span class="voice-dot"></span><span id="voice-btn-toggle-label" data-i18n="voice.start">Start recording</span></button>
+    </div>
+    <div id="voice-review" class="voice-review hidden">
+      <audio id="voice-preview-audio" controls preload="metadata"></audio>
+      <p id="voice-size-summary" class="voice-size-summary"></p>
+      <div class="voice-actions">
+        <button type="button" id="voice-btn-insert-opus" class="btn primary" data-i18n="voice.insertOpus">Insert Opus</button>
+        <button type="button" id="voice-btn-download-raw" class="btn hidden" data-i18n="voice.downloadRaw">Download WAV</button>
+        <button type="button" id="voice-btn-insert-raw" class="btn hidden" data-i18n="voice.insertRaw">Insert WAV</button>
+        <button type="button" id="voice-btn-retake" class="btn" data-i18n="voice.retake">Retake</button>
+      </div>
     </div>
   </dialog>
 

@@ -23,8 +23,10 @@ function offlineShell() {
     },
     generateBundle(_, bundle) {
       const worker = readFileSync(new URL('./src/service-worker.js', import.meta.url), 'utf8');
-      // Heavy streamed video and legacy 8K JPEG stay outside the shell; optimized Milky Way WebP IS cached.
-      const files = [...Object.keys(bundle), ...STATIC_PUBLIC].sort();
+      // Heavy streamed video, legacy 8K JPEG and optional Nebula skies stay outside initial precache.
+      const files = [...Object.keys(bundle), ...STATIC_PUBLIC]
+        .filter(f => !/^assets\/(cirrus|milky-way-2k)/i.test(f))
+        .sort();
       const hash = createHash('sha256')
         .update(JSON.stringify(files))
         .update(worker)
@@ -53,13 +55,6 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('/three/build/')) return 'three';
-        }
-      }
-    }
+    emptyOutDir: true
   }
 });

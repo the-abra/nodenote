@@ -28,6 +28,9 @@ function issue_session(PDO $pdo, array $cfg, int $userId): string
     $expires = $now + ($ttlDays * 86400 * 1000);
     $stmt = $pdo->prepare('INSERT INTO sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)');
     $stmt->execute([$userId, $hash, $expires, $now]);
+    if (random_int(1, 50) === 1) {
+        $pdo->prepare('DELETE FROM sessions WHERE expires_at < ?')->execute([$now]);
+    }
     return $token;
 }
 
@@ -55,13 +58,17 @@ function require_auth(PDO $pdo, array $body): array
     return $row;
 }
 
-function enforce_rate_limit(PDO $pdo, array $cfg, string $scope): void
+function enforce_rate_limit(PDO $pdo, array $cfg, string $scope, ?int $maxOverride = null): void
 {
     $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
     $bucket = substr($scope . ':' . hash('sha256', $ip), 0, 96);
-    $max = (int)($cfg['rate_limit']['auth_max_attempts'] ?? 20);
+    $max = $maxOverride ?? (int)($cfg['rate_limit']['auth_max_attempts'] ?? 20);
     $window = (int)($cfg['rate_limit']['auth_window_sec'] ?? 900);
     $now = time();
+
+    if (random_int(1, 50) === 1) {
+        $pdo->prepare('DELETE FROM rate_limits WHERE window_start < ?')->execute([$now - $window]);
+    }
 
     $stmt = $pdo->prepare('SELECT attempts, window_start FROM rate_limits WHERE bucket = ? LIMIT 1');
     $stmt->execute([$bucket]);

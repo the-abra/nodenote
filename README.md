@@ -84,8 +84,7 @@ nodenote/
 │   │   ├── config.example.json # Template -> copy to config.json (gitignored)
 │   │   ├── manifest.json
 │   │   ├── orbit.svg
-│   │   ├── icon-192.png / icon-512.png / icon-maskable-512.png / apple-touch-icon.png
-│   │   └── texture_pack/
+│   │   └── icon-192.png / icon-512.png / icon-maskable-512.png / apple-touch-icon.png
 │   ├── src/
 │   │   ├── main.js             # App bootstrap & global event wiring
 │   │   ├── service-worker.js   # Scoped offline shell + API bypass

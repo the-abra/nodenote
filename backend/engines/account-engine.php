@@ -26,14 +26,21 @@ function handle_register(PDO $pdo, array $cfg, array $body): void
         'INSERT INTO users (username, password_hash, enc_salt, public_key_json, encrypted_private_key_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)'
     );
-    $stmt->execute([
-        $username,
-        $hash,
-        $encSalt,
-        json_encode($pubKey, JSON_UNESCAPED_SLASHES),
-        json_encode($encPriv, JSON_UNESCAPED_SLASHES),
-        now_ms(),
-    ]);
+    try {
+        $stmt->execute([
+            $username,
+            $hash,
+            $encSalt,
+            json_encode($pubKey, JSON_UNESCAPED_SLASHES),
+            json_encode($encPriv, JSON_UNESCAPED_SLASHES),
+            now_ms(),
+        ]);
+    } catch (PDOException $e) {
+        if ($e->getCode() === '23000') {
+            json_out(['ok' => false, 'error' => 'username_taken'], 409);
+        }
+        throw $e;
+    }
     $userId = (int)$pdo->lastInsertId();
     $token = issue_session($pdo, $cfg, $userId);
 
@@ -95,8 +102,9 @@ function handle_logout(PDO $pdo, array $user): void
     json_out(['ok' => true]);
 }
 
-function handle_lookup_user(PDO $pdo, array $body): void
+function handle_lookup_user(PDO $pdo, array $cfg, array $body): void
 {
+    enforce_rate_limit($pdo, $cfg, 'lookup', 60);
     $username = normalize_username((string)($body['username'] ?? ''));
     $stmt = $pdo->prepare('SELECT id, username, public_key_json FROM users WHERE username = ? LIMIT 1');
     $stmt->execute([$username]);

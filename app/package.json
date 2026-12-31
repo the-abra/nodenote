@@ -13,8 +13,7 @@
     "@fontsource-variable/manrope": "^6.0.0",
     "@fontsource-variable/space-grotesk": "^6.0.1",
     "@fontsource/ibm-plex-mono": "^6.0.1",
-    "markdown-it": "^15.2.2",
-    "three": "^0.170.0"
+    "markdown-it": "^15.2.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

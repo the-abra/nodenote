@@ -1,10 +1,10 @@
-import * as THREE from 'three';
+import { Plane, Raycaster, Vec2, Vec3 } from '../../kernel/math3d.js';
 
-const normal = new THREE.Vector3();
-const hit = new THREE.Vector3();
-const pointer = new THREE.Vector2();
-const ray = new THREE.Raycaster();
-const plane = new THREE.Plane();
+const normal = new Vec3();
+const hit = new Vec3();
+const pointer = new Vec2();
+const ray = new Raycaster();
+const plane = new Plane();
 
 // Handles pointer, touch long-press, drag, wheel forwarding and double-click creation.
 export function bindNodeInteractions(manager) {
@@ -66,7 +66,7 @@ export function bindNodeInteractions(manager) {
     if (!p) return;
     manager.setHover(null);
     manager.drag = {
-      x: e.clientX, y: e.clientY, offset: new THREE.Vector3().subVectors(node.position, p),
+      x: e.clientX, y: e.clientY, offset: new Vec3().subVectors(node.position, p),
       pointerId: e.pointerId, button, node
     };
     (e.target === scene.canvas ? scene.canvas : button).setPointerCapture(e.pointerId);

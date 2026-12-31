@@ -3,6 +3,7 @@ import { icon } from '../../kernel/icons.js';
 import { t } from '../../kernel/i18n.js';
 import { $ } from '../../kernel/dom.js';
 import { SketchModal } from './sketch-modal.js';
+import { VoiceRecorderModal } from '../audio/voice-recorder.js';
 import { renderRelationships, renderSharing } from './note-meta.js';
 import { renderMarkdown } from './md-renderer.js';
 import { attachImagePromise, attachMediaTools, attachMobileDrawer, attachSurfaceGestures, attachVoiceDictation } from './editor-tools.js';
@@ -23,6 +24,7 @@ export class EditorEngine {
     this.editRegion = $('note-edit-region');
     this.previewOutput = $('markdown-preview-output');
     this.sketchModal = new SketchModal();
+    this.voiceModal = new VoiceRecorderModal();
     this.activeNodeId = null;
     this.mode = 'preview';
     this.openTab = 'note';
@@ -42,6 +44,7 @@ export class EditorEngine {
 
   initUI() {
     $('btn-close-modal').addEventListener('click', () => this.close());
+    $('btn-voice-record').addEventListener('click', () => this.voiceModal.open(this));
     $('btn-toggle-edit').addEventListener('click', () => {
       if (this.openTab !== 'note') this.tab('note');
       this.setMode(this.mode === 'edit' ? 'preview' : 'edit');
@@ -76,7 +79,8 @@ export class EditorEngine {
       const patch = { content };
       if (title && this.autoTitle) patch.title = title;
       this.nodeManager.updateNodeProperties(this.activeNodeId, patch, true);
-      this.updateDocStats();
+      clearTimeout(this._statsTimer);
+      this._statsTimer = setTimeout(() => this.updateDocStats(), 180);
     });
 
     // Auto-flush and switch back to preview when focus leaves the inline edit region.
@@ -84,7 +88,7 @@ export class EditorEngine {
       const nextTarget = e.relatedTarget;
       if (nextTarget === $('btn-toggle-edit') || nextTarget === $('modal-btn-save')) return;
       requestAnimationFrame(() => {
-        if (!this.activeNodeId || this.mode !== 'edit' || this.sketchModal.isOpen || this.dictation) return;
+        if (!this.activeNodeId || this.mode !== 'edit' || this.sketchModal.isOpen || this.voiceModal.isOpen || this.dictation) return;
         const active = document.activeElement;
         if (this.editRegion.contains(active) || active === this.titleInput) return;
         if (active === $('btn-toggle-edit') || active === $('modal-btn-save')) return;
@@ -180,7 +184,7 @@ export class EditorEngine {
     this.autoTitle = !node.title || node.title === 'Yeni not' || node.title === 'New note' || heading(node.content) === node.title;
     this.sync(node, node);
     this.updateDocStats();
-    this.tab(initialTab);
+    this.tab(initialTab, false);
     this.renderRelationships();
     this.renderSharing();
     this.nodeManager.sceneManager.focus(node, create ? 540 : 670);
@@ -206,6 +210,7 @@ export class EditorEngine {
       this.stopDictation();
       this.workspace.flush();
       this.renderPreview();
+      if (this.nodeManager.sceneManager.deferredResize) this.nodeManager.sceneManager.resize();
     }
   }
 
@@ -223,6 +228,7 @@ export class EditorEngine {
   close() {
     if (!this.activeNodeId) return;
     if (this.sketchModal.isOpen) this.sketchModal.finish(true);
+    if (this.voiceModal.isOpen) this.voiceModal.cancel();
     this.stopDictation();
     this.workspace.flush();
     this.mode = 'preview';
@@ -232,10 +238,11 @@ export class EditorEngine {
     this.modalEl.classList.add('hidden');
     document.body.classList.remove('editing');
     this.nodeManager.sceneManager.returnFromNote();
+    if (this.nodeManager.sceneManager.deferredResize) this.nodeManager.sceneManager.resize();
     this.workspace.cleanMedia();
   }
 
-  tab(name) {
+  tab(name, render = true) {
     this.openTab = name;
     for (const btn of this.modalEl.querySelectorAll('.tab-btn')) {
       btn.classList.toggle('active', btn.dataset.tab === name);
@@ -246,7 +253,7 @@ export class EditorEngine {
       if (this.mode === 'edit') this.setMode('preview');
       this.renderRelationships();
       this.renderSharing();
-    } else if (this.mode === 'preview') this.renderPreview();
+    } else if (render && this.mode === 'preview') this.renderPreview();
   }
 
   updateDocStats() {

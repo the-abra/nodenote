@@ -1,0 +1,256 @@
+/* Low-power GPU optimizations & ultra-minimal native-like mobile UI */
+
+/* Desktop hides mobile-only shortcut controls */
+.mobile-only { display: none !important; }
+
+/* Kill expensive GPU backdrop blurs & drop-shadow stacks on weak/mobile GPUs */
+.lite :is(.panel, dialog, .markdown-modal, #hover-preview-card, .search-field, .menu-btn, .account-btn, .zoom-controls, .recenter, .play-button),
+.lite dialog::backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.lite :is(.panel, dialog, #hover-preview-card) {
+  background: #101017;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 55%);
+}
+.lite .markdown-modal {
+  background: #0e0e14;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 55%);
+}
+.lite :is(.search-field, .menu-btn, .account-btn, .zoom-controls, .recenter) {
+  background: #101017;
+  box-shadow: none;
+}
+.lite .dock, .lite .brand img { filter: none; }
+.lite .node-label { text-shadow: 0 1px 4px #000; }
+.lite .node-label::before { display: none; }
+.lite .node-wrapper:is(.active, .source)::before { box-shadow: none; }
+.lite .knob { box-shadow: 0 0 0 1px #fff, 0 0 0 4px #101016; }
+
+/* Mobile UX (<= 745px): 3-zone home (name, cloud, 5-icon pill) */
+@media (max-width: 745px) {
+  :root {
+    --pad: max(14px, env(safe-area-inset-left));
+    --top: max(12px, env(safe-area-inset-top));
+    --bottom: max(14px, env(safe-area-inset-bottom));
+    --dock-height: 54px;
+    --dock-width: min(304px, calc(100vw - 24px));
+  }
+
+  /* Disable GPU blur on mobile even before JS runs */
+  :is(.panel, dialog, .markdown-modal, #hover-preview-card, .search-field, .menu-btn, .account-btn, .recenter),
+  dialog::backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Hide ALL secondary floating clutter on mobile home */
+  #minimap-wrapper,
+  #media-player-wrapper,
+  #bookmarks-bar,
+  #fullscreen,
+  #btn-auto-organize,
+  .menu-btn,
+  .universe-info,
+  .flight,
+  .search-mobile,
+  .dock-shape,
+  .dock-btn > span:not(.knob),
+  .mast-tools .rule,
+  .node-label::before,
+  .brand img {
+    display: none !important;
+  }
+
+  .mobile-only { display: flex !important; }
+
+  /* Minimal header: app name left, cloud icon right */
+  .mast {
+    position: fixed;
+    top: var(--top);
+    left: var(--pad);
+    right: var(--pad);
+    height: 40px;
+    justify-content: space-between;
+  }
+  .brand { font-size: 20px; letter-spacing: -.6px; }
+  .mast-tools { gap: 0; }
+  .mast-tools .account-btn {
+    width: 40px; height: 40px; padding: 0; justify-content: center;
+    background: rgb(16 16 23 / 86%); border: 1px solid var(--line); border-radius: 50%;
+  }
+  .account-btn span { display: none; }
+  .account-btn .icon { width: 19px; height: 19px; }
+
+  /* Search overlay opens cleanly across the top when triggered from Menu */
+  .search-input-wrapper.open {
+    position: fixed;
+    top: var(--top);
+    bottom: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    height: auto;
+    transform: none;
+    z-index: 40;
+  }
+  .search-input-wrapper.open .search-field {
+    display: flex; height: 44px; background: #101017; border-radius: 22px;
+  }
+  .search-input-wrapper.open #search-results-list {
+    position: static; margin-top: 8px; max-height: 55dvh; background: #101017;
+  }
+
+  /* Compact bottom-center pill guaranteed to fit 320px+ screens */
+  .dock {
+    position: fixed !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: var(--bottom) !important;
+    transform: translateX(-50%) !important;
+    width: min(304px, calc(100vw - 24px)) !important;
+    max-width: calc(100vw - 24px) !important;
+    height: var(--dock-height) !important;
+    grid-template-columns: repeat(5, 1fr);
+    background: rgb(14 14 20 / 95%);
+    border: 1px solid var(--line);
+    border-radius: 27px;
+    padding: 0 6px;
+    filter: none;
+    box-sizing: border-box;
+    align-items: center;
+    overflow: hidden;
+  }
+  .dock-btn { height: 46px; min-width: 0; padding: 0 !important; gap: 0; border-radius: 20px; }
+  .dock-btn > .icon { width: 20px; height: 20px; }
+  .dock-btn.create { justify-content: center; }
+  .knob {
+    position: static; width: 40px; height: 40px;
+    box-shadow: none; background: #fff; color: #0e0e14;
+  }
+  .knob .icon { width: 21px; height: 21px; }
+
+  /* Hide bottom dock while editing/reading a note or keyboard is open */
+  body.editing .dock,
+  body.keyboard-open .dock,
+  body.keyboard-open .mast {
+    display: none !important;
+  }
+
+  /* Unified single bottom-center sheet for ALL menus/panels on mobile */
+  #main-menu, #export-panel, #space-panel, #index-panel, #layout-panel, #view-panel, #media-panel {
+    position: fixed !important;
+    left: 12px !important;
+    right: 12px !important;
+    top: auto !important;
+    bottom: calc(var(--bottom) + var(--dock-height) + 10px) !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: 380px;
+    margin-inline: auto;
+    max-height: min(68dvh, calc(var(--vvh, 100dvh) - var(--dock-height) - 72px)) !important;
+    border-radius: 20px;
+    background: #101017;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+    animation: none;
+    z-index: 25;
+  }
+  #main-menu .row { min-height: 40px; padding: 7px 12px; }
+  #main-menu h2 { padding: 6px 12px; }
+  #node-context-menu { max-width: calc(100vw - 24px); background: #101017; animation: none; }
+  dialog[open] {
+    width: min(396px, calc(100vw - 24px));
+    max-height: calc(var(--vvh, 100dvh) - 24px);
+    overflow: auto;
+    padding: 18px;
+    background: #101017;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+    animation: none;
+  }
+  .banner, #toast-container {
+    bottom: calc(var(--bottom) + var(--dock-height) + 12px);
+    max-width: calc(100vw - 24px);
+    font-size: 12px;
+    padding: 9px 13px;
+  }
+
+  /* Note PREVIEW sheet on mobile (leaves room above for the focused star node) */
+  .markdown-modal {
+    position: fixed;
+    inset: auto 0 0;
+    border-radius: 20px 20px 0 0;
+    border-inline: 0;
+    border-bottom: 0;
+    height: min(80dvh, 760px, calc(var(--vvh, 100dvh) - 24px));
+    max-height: var(--vvh, 100dvh);
+    width: 100%;
+    padding: 0 16px max(12px, env(safe-area-inset-bottom));
+    background: #0e0e14;
+    box-shadow: none;
+    animation: none;
+  }
+  .modal-footer { padding-top: 10px; }
+  .modal-footer .btn { min-height: 36px; padding: 7px 14px; }
+  .preview-hint { font-size: 11px; margin: 10px 0 0; }
+
+  /* FULLSCREEN keyboard-aware EDIT mode on mobile!
+     Reclaims ~320px above the soft keyboard so users get 10-14 lines instead of 2! */
+  .markdown-modal[data-mode="edit"] {
+    top: var(--vvt, 0px);
+    bottom: auto;
+    left: 0;
+    right: 0;
+    height: var(--vvh, 100dvh);
+    max-height: var(--vvh, 100dvh);
+    border-radius: 0;
+    border: 0;
+    padding: max(8px, env(safe-area-inset-top)) 14px 6px;
+    z-index: 35;
+  }
+  .markdown-modal[data-mode="edit"] :is(.mobile-drawer-handle, .modal-tabs, .doc-metrics, .modal-footer) {
+    display: none !important;
+  }
+  .markdown-modal[data-mode="edit"] .editor-head {
+    min-height: 36px; margin-right: -6px;
+  }
+  .markdown-modal[data-mode="edit"] #modal-node-title {
+    margin: 2px 0 6px;
+    font-size: 19px;
+    line-height: 1.3;
+    letter-spacing: -.03em;
+  }
+  .markdown-modal[data-mode="edit"] .note-edit-region {
+    display: flex; flex-direction: column; flex: 1; min-height: 0;
+  }
+  /* Textarea on top taking all remaining space, compact toolbar docked right above keyboard! */
+  .markdown-modal[data-mode="edit"] #markdown-textarea {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+    font-size: 16px;
+    line-height: 1.55;
+    padding: 4px 2px 8px;
+  }
+  .markdown-modal[data-mode="edit"] .editor-toolbar {
+    order: 2;
+    margin: 4px -4px 0;
+    padding: 3px 4px;
+    gap: 2px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    border-radius: 10px;
+  }
+  .markdown-modal[data-mode="edit"] .editor-toolbar::-webkit-scrollbar { display: none; }
+  .markdown-modal[data-mode="edit"] .editor-toolbar button {
+    flex: 0 0 36px; height: 34px;
+  }
+
+  .editing .mast { display: none !important; }
+  .node-label { font-size: 11.5px; text-shadow: 0 1px 3px #000; padding: 1px 4px; }
+  .node-wrapper.hub .node-label { font-size: 14px; top: calc(100% + 6px); }
+}
+
+@media (max-width: 745px) and (max-height: 500px) {
+  body:not(.editing) .dock { height: 46px !important; bottom: 8px !important; }
+}

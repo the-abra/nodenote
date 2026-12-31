@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Vec3 } from '../../kernel/math3d.js';
 import { colors, hash } from '../../kernel/atlas.js';
 import { controlPoint } from './filament-shader.js';
 import { CanvasSky } from './canvas-sky.js';
@@ -6,7 +6,7 @@ import { ARC_PERIOD, TUMBLE_PERIOD } from './node-shader.js';
 
 const tau = Math.PI * 2;
 const shift = [0, .75, .5];
-const mid = new Vector3();
+const mid = new Vec3();
 
 // WebGL2 is optional. Picking, labels and the perspective camera are shared.
 export class CanvasAtlas {

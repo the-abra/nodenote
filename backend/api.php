@@ -39,7 +39,7 @@ switch ($action) {
         break;
     case 'lookup_user':
         require_auth($pdo, $body);
-        handle_lookup_user($pdo, $body);
+        handle_lookup_user($pdo, $cfg, $body);
         break;
     case 'sync':
         handle_sync($pdo, require_auth($pdo, $body), $body);

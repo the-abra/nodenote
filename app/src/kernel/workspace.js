@@ -2,6 +2,9 @@ import { createExample } from './atlas.js';
 import { mediaKeys, removeImage } from './storage.js';
 import { parseGraph } from './graph-schema.js';
 import { detectBrowserLang, getLang, t } from './i18n.js';
+import { loadSpace, saveSpace } from './note-db.js';
+
+const deferIdle = fn => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1000 }) : setTimeout(fn, 0));
 
 export const keys = {
   personal: '3d_mind_universe_markdown_state',
@@ -51,6 +54,8 @@ export class Workspace {
     this.pending = false;
     this.references = new Set();
     this.discarded = new Set();
+    this.saveSeq = 0;
+    this.loadSeq = 0;
     this.onSyncDirty = null;
     window.addEventListener('pagehide', () => this.flush());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.flush(); });
@@ -76,6 +81,7 @@ export class Workspace {
     }
     if (this.space) write(keys.space, space);
     this.space = space;
+    const loadSeq = ++this.loadSeq;
     this.references = mediaKeys(raw ?? '');
     this.manager.load(data);
     this.warning.classList.add('hidden');
@@ -86,6 +92,19 @@ export class Workspace {
     document.querySelector('#reset-sample').hidden = space !== 'sample';
     this.refresh();
     if (reset) this.changed(false, null, true);
+    else if (!raw) {
+      void loadSpace(keys[space]).then(idbRaw => {
+        if (!idbRaw || this.loadSeq !== loadSeq || this.space !== space || this.pending || this.manager.getAllNodes().length > 0) return;
+        try {
+          const idbData = parseGraph(idbRaw);
+          if (!idbData.nodes.length && !idbData.connections?.length && !idbData.framed) return;
+          this.references = mediaKeys(idbRaw);
+          this.manager.load(idbData);
+          this.warning.classList.add('hidden');
+          this.refresh();
+        } catch { /* Corrupt IndexedDB copy must not disrupt the open space. */ }
+      });
+    }
     return true;
   }
 
@@ -104,15 +123,41 @@ export class Workspace {
 
   replace(data, skipSync = false) {
     if (!this.space || !this.flush()) return false;
+    this.loadSeq++;
     const raw = JSON.stringify({ nodes: data.nodes, connections: data.connections ?? [], framed: Boolean(data.framed) });
-    if (!write(keys[this.space], raw)) return false;
+    this.persist(keys[this.space], raw, false);
     const references = mediaKeys(raw);
     for (const key of this.references) if (!references.has(key)) this.discarded.add(key);
     this.references = references;
     this.manager.load(JSON.parse(raw));
     this.refresh();
-    this.cleanMedia();
+    deferIdle(() => this.cleanMedia());
     if (!skipSync && this.space === 'personal') this.onSyncDirty?.(null);
+    return true;
+  }
+
+  persist(key, raw, isFlush = false) {
+    const seq = ++this.saveSeq;
+    const savedSpace = this.space;
+    const idbSave = saveSpace(key, raw);
+    if (write(key, raw)) {
+      if (isFlush) {
+        if (this.badge) this.badge.textContent = t('editor.saved');
+        this.warning.classList.add('hidden');
+      }
+      return true;
+    }
+    // localStorage failed (e.g. ~5 MB quota on huge vaults); rely on IndexedDB fallback.
+    void idbSave.then(ok => {
+      if (seq !== this.saveSeq) return;
+      if (ok) {
+        if (this.badge) this.badge.textContent = t('editor.saved');
+        this.warning.classList.add('hidden');
+      } else {
+        if (isFlush && this.space === savedSpace) this.pending = true;
+        this.showWarning(t('storage.writeError'));
+      }
+    });
     return true;
   }
 
@@ -131,24 +176,24 @@ export class Workspace {
   flush() {
     if (!this.pending) return true;
     clearTimeout(this.timer);
-    const raw = JSON.stringify(this.current());
-    if (!this.space || !write(keys[this.space], raw)) {
+    if (!this.space) {
       this.showWarning(t('storage.writeError'));
       return false;
     }
-    if (this.badge) this.badge.textContent = t('editor.saved');
-    this.warning.classList.add('hidden');
+    const raw = JSON.stringify(this.current());
+    this.persist(keys[this.space], raw, true);
     const references = mediaKeys(raw);
     for (const key of this.references) if (!references.has(key)) this.discarded.add(key);
     this.references = references;
     this.pending = false;
-    if (!this.manager.markdownModal?.activeNodeId) this.cleanMedia();
+    if (!this.manager.markdownModal?.activeNodeId) deferIdle(() => this.cleanMedia());
     return true;
   }
 
   cleanMedia() {
     if (!this.discarded.size || this.pending) return;
     const inUse = mediaKeys((read(keys.personal) ?? '') + (read(keys.sample) ?? ''));
+    for (const key of this.references) inUse.add(key);
     for (const key of this.discarded) if (!inUse.has(key)) removeImage(key);
     this.discarded.clear();
   }

@@ -45,7 +45,7 @@ export class MinimapController {
   }
 
   renderRadar(rebuild = false) {
-    if (!this.scene.prefs.radar) return;
+    if (!this.scene.prefs.radar || this.canvas.parentElement.offsetParent === null) return;
     const c = this.ctx;
     const angle = this.scene.controls.getAzimuthalAngle();
     if (rebuild || !this.center?.equals(this.scene.homeTarget)) {

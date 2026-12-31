@@ -6,6 +6,18 @@ if (!ob_get_level() && extension_loaded('zlib') && !ini_get('zlib.output_compres
     ob_start('ob_gzhandler');
 }
 
+set_exception_handler(static function (Throwable $e): void {
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: no-referrer');
+    }
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'server_error'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+});
+
 function load_config(): array
 {
     $path = __DIR__ . '/../config.php';
@@ -32,6 +44,8 @@ function apply_cors(array $cfg): void
     }
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: no-referrer');
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
         http_response_code(204);
@@ -83,7 +97,7 @@ function valid_cipher_payload($payload): ?array
     }
     $iv = $payload['iv'] ?? '';
     $ct = $payload['ct'] ?? '';
-    if (!is_string($iv) || !is_string($ct) || $iv === '' || $ct === '' || strlen($iv) > 32) {
+    if (!is_string($iv) || !is_string($ct) || $ct === '' || !preg_match('/^[A-Za-z0-9+\/=_-]{12,32}$/', $iv)) {
         return null;
     }
     return ['iv' => $iv, 'ct' => $ct];

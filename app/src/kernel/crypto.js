@@ -56,16 +56,32 @@ export function importNoteKey(rawB64) {
   return crypto.subtle.importKey('raw', b64Decode(rawB64), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
 
+async function maybeCompress(bytes) {
+  if (bytes.byteLength <= 512 || typeof CompressionStream !== 'function') return bytes;
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    const out = new Uint8Array(await new Response(stream).arrayBuffer());
+    return out.byteLength < bytes.byteLength ? out : bytes;
+  } catch { return bytes; }
+}
+
+async function maybeDecompress(bytes) {
+  if (bytes.byteLength < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || typeof DecompressionStream !== 'function') return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 export async function encryptJson(key, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(data)));
+  const raw = await maybeCompress(enc.encode(JSON.stringify(data)));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, raw);
   return { iv: b64Encode(iv), ct: b64Encode(new Uint8Array(ct)) };
 }
 
 export async function decryptJson(key, payload) {
   if (!payload?.iv || !payload?.ct) return null;
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64Decode(payload.iv) }, key, b64Decode(payload.ct));
-  return JSON.parse(dec.decode(pt));
+  return JSON.parse(dec.decode(await maybeDecompress(new Uint8Array(pt))));
 }
 
 export async function generateUserKeyPair() {

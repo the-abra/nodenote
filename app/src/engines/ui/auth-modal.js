@@ -194,13 +194,25 @@ export class AuthModal {
     const chip = $('btn-account');
     if (!chip) return;
     const iconName = status.mode === 'offline' ? 'cloudOff' :
-      status.mode === 'syncing' ? 'sync' :
-      status.mode === 'synced' || status.mode === 'pending' ? 'cloud' : 'user';
-    chip.innerHTML = `${icon(iconName)}<span>${status.label}</span>`;
-    chip.dataset.status = status.mode;
+      status.mode === 'syncing' ? 'sync' : 'cloud';
+    if (this._lastChipIcon !== iconName || !chip.querySelector('span')) {
+      chip.innerHTML = `${icon(iconName)}<span></span>`;
+      this._lastChipIcon = iconName;
+      this._lastChipLabel = '';
+    }
+    if (this._lastChipLabel !== status.label) {
+      chip.querySelector('span').textContent = status.label;
+      this._lastChipLabel = status.label;
+    }
+    if (chip.dataset.status !== status.mode) chip.dataset.status = status.mode;
     const storageCaption = $('storage-status');
-    if (storageCaption) {
-      storageCaption.innerHTML = `${icon(this.sync.isLoggedIn ? 'lock' : 'disk')}<span>${t(this.sync.isLoggedIn ? 'menu.storageSynced' : 'menu.storageLocal')}</span>`;
+    const storageKey = this.sync.isLoggedIn ? 'menu.storageSynced' : 'menu.storageLocal';
+    const storageText = t(storageKey);
+    if (storageCaption && (this._lastStorageKey !== storageKey || this._lastStorageText !== storageText)) {
+      storageCaption.innerHTML = `${icon(this.sync.isLoggedIn ? 'lock' : 'disk')}<span></span>`;
+      storageCaption.querySelector('span').textContent = storageText;
+      this._lastStorageKey = storageKey;
+      this._lastStorageText = storageText;
     }
     if (this.dialog.open) this.render();
   }

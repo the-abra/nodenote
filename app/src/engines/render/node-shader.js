@@ -1,5 +1,6 @@
-import * as THREE from 'three';
+import { Vec2, ceilPowerOfTwo, srgbHexToRgb } from '../../kernel/math3d.js';
 import { colors, hash } from '../../kernel/atlas.js';
+import { compileProgram, getUniforms, getAttribs, createBuffer, bindAttrib } from './gl-context.js';
 
 // Both rotations run at half the original speed. The camera, link pulses,
 // stars and node growth each keep their own pace.
@@ -8,8 +9,11 @@ export const TUMBLE_PERIOD = 12;
 
 // Two instanced draws render all the glowing cores and spinning arcs.
 const common = `
+  uniform mat4 projectionMatrix;
+  uniform mat4 modelViewMatrix;
   uniform vec2 viewport;
   uniform float time;
+  attribute vec3 position;
   attribute vec4 centreRadius;
   attribute vec3 tint;
   attribute vec3 state;
@@ -56,6 +60,7 @@ const lightFragment = `
 `;
 
 const arcsVertex = common + `
+  attribute vec2 uv;
   attribute float axis;
   varying float distanceToLine;
   varying float width;
@@ -100,77 +105,154 @@ const arcsFragment = `
   }
 `;
 
-function ribbon() {
+const colorRgb = Object.fromEntries(
+  Object.entries(colors).map(([k, v]) => [k, srgbHexToRgb(v.light)])
+);
+
+function buildRibbon(lite = false) {
   const positions = [], axes = [], uv = [], indices = [];
-  const segments = 48;
-  for (let k=0; k<3; k++) {
-    for (let i=0; i<=segments; i++) {
+  const segments = lite ? 24 : 48;
+  for (let k = 0; k < 3; k++) {
+    for (let i = 0; i <= segments; i++) {
       const a = axes.length;
-      axes.push(k,k);
-      positions.push(0,-.5,0,0,.5,0);
-      uv.push(i/segments,0,i/segments,1);
-      if (i < segments) indices.push(a,a+1,a+2, a+1,a+3,a+2);
+      axes.push(k, k);
+      positions.push(0, -.5, 0, 0, .5, 0);
+      uv.push(i / segments, 0, i / segments, 1);
+      if (i < segments) indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
   }
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setIndex(indices);
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  geo.setAttribute('axis',new THREE.Float32BufferAttribute(axes,1));
-  return geo;
+  return {
+    positions: new Float32Array(positions),
+    axes: new Float32Array(axes),
+    uv: new Float32Array(uv),
+    indices: new Uint16Array(indices)
+  };
 }
 
+const SHARED_UNIFORMS = ['projectionMatrix', 'modelViewMatrix', 'viewport', 'time'];
+const SHARED_ATTRIBS = ['position', 'centreRadius', 'tint', 'state'];
+
 export class NodeRenderer {
-  constructor(scene) {
-    this.uniforms = {time:{value:0},viewport:{value:new THREE.Vector2()}};
-    const layer = (geo,vertexShader,fragmentShader) => {
-      const mat = new THREE.ShaderMaterial({
-        uniforms:this.uniforms, vertexShader, fragmentShader, transparent:true,
-        blending:THREE.AdditiveBlending, depthWrite:false,
-        side:THREE.DoubleSide, forceSinglePass:true
-      });
-      const mesh = new THREE.Mesh(geo,mat);
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      return mesh;
-    };
-    const quad = new THREE.PlaneGeometry();
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.setIndex(quad.index);
-    geo.setAttribute('position',quad.attributes.position);
-    this.light = layer(geo, lightVertex, lightFragment);
-    this.arcs = layer(ribbon(), arcsVertex, arcsFragment);
+  constructor(gl, lite = false) {
+    this.gl = gl;
+    this.uniforms = { time: { value: 0 }, viewport: { value: new Vec2() } };
+    this.light = { visible: false, geometry: { instanceCount: 0 } };
+    this.arcs = { visible: false, geometry: { instanceCount: 0 } };
     this.capacity = 0;
+    this.instanceCount = 0;
+
+    this.lightProgram = compileProgram(gl, lightVertex, lightFragment);
+    this.arcsProgram = compileProgram(gl, arcsVertex, arcsFragment);
+    if (!this.lightProgram || !this.arcsProgram) return;
+
+    this._lu = getUniforms(gl, this.lightProgram, SHARED_UNIFORMS);
+    this._au = getUniforms(gl, this.arcsProgram, SHARED_UNIFORMS);
+    const la = getAttribs(gl, this.lightProgram, SHARED_ATTRIBS);
+    const aa = getAttribs(gl, this.arcsProgram, [...SHARED_ATTRIBS, 'uv', 'axis']);
+
+    this._bufs = {
+      centreRadius: gl.createBuffer(),
+      tint: gl.createBuffer(),
+      state: gl.createBuffer()
+    };
+
+    const quadPos = new Float32Array([-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0]);
+    const quadIdx = new Uint16Array([0, 2, 1, 2, 3, 1]);
+    this.lightIndexCount = quadIdx.length;
+    this.lightVao = gl.createVertexArray();
+    gl.bindVertexArray(this.lightVao);
+    bindAttrib(gl, la.position, createBuffer(gl, gl.ARRAY_BUFFER, quadPos), 3);
+    createBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, quadIdx);
+    bindAttrib(gl, la.centreRadius, this._bufs.centreRadius, 4, 1);
+    bindAttrib(gl, la.tint, this._bufs.tint, 3, 1);
+    bindAttrib(gl, la.state, this._bufs.state, 3, 1);
+    gl.bindVertexArray(null);
+
+    const ribbon = buildRibbon(lite);
+    this.arcsIndexCount = ribbon.indices.length;
+    this.arcsVao = gl.createVertexArray();
+    gl.bindVertexArray(this.arcsVao);
+    bindAttrib(gl, aa.position, createBuffer(gl, gl.ARRAY_BUFFER, ribbon.positions), 3);
+    bindAttrib(gl, aa.uv, createBuffer(gl, gl.ARRAY_BUFFER, ribbon.uv), 2);
+    bindAttrib(gl, aa.axis, createBuffer(gl, gl.ARRAY_BUFFER, ribbon.axes), 1);
+    createBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, ribbon.indices);
+    bindAttrib(gl, aa.centreRadius, this._bufs.centreRadius, 4, 1);
+    bindAttrib(gl, aa.tint, this._bufs.tint, 3, 1);
+    bindAttrib(gl, aa.state, this._bufs.state, 3, 1);
+    gl.bindVertexArray(null);
   }
 
   allocate(size) {
     if (size <= this.capacity) return;
-    this.capacity = THREE.MathUtils.ceilPowerOfTwo(Math.max(16,size));
-    this.light.geometry.dispose();
-    this.arcs.geometry.dispose();
-    for (const [key,dim] of [['centreRadius',4],['tint',3],['state',3]]) {
-      const buffer = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity*dim),dim);
-      buffer.setUsage(THREE.DynamicDrawUsage);
-      this.light.geometry.setAttribute(key,buffer);
-      this.arcs.geometry.setAttribute(key,buffer);
+    this.capacity = ceilPowerOfTwo(Math.max(16, size));
+    const gl = this.gl;
+    this._arrays = {
+      centreRadius: new Float32Array(this.capacity * 4),
+      tint: new Float32Array(this.capacity * 3),
+      state: new Float32Array(this.capacity * 3)
+    };
+    for (const [key, arr] of Object.entries(this._arrays)) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs[key]);
+      gl.bufferData(gl.ARRAY_BUFFER, arr.byteLength, gl.DYNAMIC_DRAW);
     }
   }
 
   sync(nodes) {
-    this.light.visible = this.arcs.visible = nodes.size > 0;
-    if (!nodes.size) return;
+    const visible = nodes.size > 0;
+    this.light.visible = this.arcs.visible = visible;
+    if (!visible) {
+      this.instanceCount = this.light.geometry.instanceCount = this.arcs.geometry.instanceCount = 0;
+      return;
+    }
     this.allocate(nodes.size);
-    const { centreRadius, tint, state } = this.light.geometry.attributes;
+    const { centreRadius, tint, state } = this._arrays;
     let i = 0;
-    for (const {position,view,color,id} of nodes.values()) {
-      const hex = parseInt(colors[color].light.substring(1),16);
-      centreRadius.setXYZW(i,position.x,position.y,position.z,view.radius);
-      tint.setXYZ(i,(hex>>16)/255,((hex>>8)&255)/255,(hex&255)/255);
-      state.setXYZ(i,hash(id),view.opacity,Number(view.active));
+    for (const { position, view, color, id } of nodes.values()) {
+      const rgb = colorRgb[color] || colorRgb.default;
+      const o4 = i * 4, o3 = i * 3;
+      centreRadius[o4] = position.x;
+      centreRadius[o4 + 1] = position.y;
+      centreRadius[o4 + 2] = position.z;
+      centreRadius[o4 + 3] = view.radius;
+      tint[o3] = rgb[0];
+      tint[o3 + 1] = rgb[1];
+      tint[o3 + 2] = rgb[2];
+      state[o3] = hash(id);
+      state[o3 + 1] = view.opacity;
+      state[o3 + 2] = Number(view.active);
       i++;
     }
-    this.light.geometry.instanceCount = this.arcs.geometry.instanceCount = i;
-    centreRadius.needsUpdate = tint.needsUpdate = state.needsUpdate = true;
+    this.instanceCount = this.light.geometry.instanceCount = this.arcs.geometry.instanceCount = i;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.centreRadius);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, centreRadius.subarray(0, i * 4));
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.tint);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, tint.subarray(0, i * 3));
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.state);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, state.subarray(0, i * 3));
+  }
+
+  draw(gl, camera, time, width, height) {
+    if (!this.light.visible || !this.instanceCount || !this.lightProgram || !this.arcsProgram) return 0;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    for (const [program, u, vao, count] of [
+      [this.lightProgram, this._lu, this.lightVao, this.lightIndexCount],
+      [this.arcsProgram, this._au, this.arcsVao, this.arcsIndexCount]
+    ]) {
+      gl.useProgram(program);
+      gl.bindVertexArray(vao);
+      gl.uniformMatrix4fv(u.projectionMatrix, false, camera.projectionMatrix.elements);
+      gl.uniformMatrix4fv(u.modelViewMatrix, false, camera.matrixWorldInverse.elements);
+      gl.uniform2f(u.viewport, width, height);
+      gl.uniform1f(u.time, time);
+      gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0, this.instanceCount);
+    }
+    gl.bindVertexArray(null);
+    return 2;
   }
 }
-

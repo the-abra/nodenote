@@ -48,6 +48,10 @@ export class SyncEngine {
     });
     window.addEventListener('offline', () => { this.debugger.record('network_offline'); this.emitStatus(); });
     window.addEventListener('pagehide', () => this.persistMeta());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearInterval(this.tickTimer);
+      else if (this.isLoggedIn && this.meta.dirty) { this.emitStatus(); this.startTickTimer(); }
+    });
   }
 
   get isLoggedIn() { return Boolean(this.session?.token && this.session?.username); }
@@ -110,17 +114,26 @@ export class SyncEngine {
     hideChallengeBanner();
   }
 
-  scheduleTimer(delayMs = SYNC_DEBOUNCE_MS) {
+  startTickTimer() {
+    clearInterval(this.tickTimer);
+    if (document.hidden || !this.isLoggedIn || !this.meta.dirty) return;
+    this.tickTimer = setInterval(() => {
+      if (document.hidden || !this.meta.dirty) clearInterval(this.tickTimer);
+      this.emitStatus();
+    }, 1000);
+  }
+
+  scheduleTimer(delayMs = SYNC_DEBOUNCE_MS, retryCount = 0) {
     clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
     if (!this.isLoggedIn) return;
     this.meta.nextSyncAt = Date.now() + delayMs;
     this.persistMeta(); this.emitStatus();
     this.debounceTimer = setTimeout(() => {
       clearInterval(this.tickTimer);
-      if (navigator.onLine && this.isLoggedIn && this.isUnlocked) this.syncNow({ silent: true });
+      if (navigator.onLine && this.isLoggedIn && this.isUnlocked) this.syncNow({ silent: true, retryCount });
       else this.emitStatus();
     }, delayMs);
-    this.tickTimer = setInterval(() => { if (!this.meta.dirty) clearInterval(this.tickTimer); this.emitStatus(); }, 1000);
+    this.startTickTimer();
   }
 
   markDirty(sharedId = null) {
@@ -216,7 +229,7 @@ export class SyncEngine {
     this.notify(t('sync.loggedOut')); this.emitStatus();
   }
 
-  async syncNow({ silent = false, mergeLocal = null, replaceIfDeclined = false } = {}) {
+  async syncNow({ silent = false, mergeLocal = null, replaceIfDeclined = false, retryCount = 0 } = {}) {
     if (!this.isLoggedIn || !this.isUnlocked || !this.hasBackend || this.syncing || !navigator.onLine) return false;
     clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
     this.syncing = true; this.clearError(); this.emitStatus();
@@ -227,7 +240,15 @@ export class SyncEngine {
         ? { base_version: this.meta.vaultVersion || 0, payload: await encryptJson(this.masterKey, sanitizeGraphForSync(current)) }
         : { base_version: this.meta.vaultVersion || 0 };
       const sharedUpdates = await buildDirtySharedUpdates(this, current);
-      const res = await this.client.post('sync', { vault, shared_updates: sharedUpdates, known_vault_version: this.meta.vaultVersion || 0 }, this.session.token);
+      const knownSharedVersions = Object.fromEntries(
+        Object.entries(this.meta.sharedCache || {}).map(([id, v]) => [id, Number(v?.version || 0)])
+      );
+      const res = await this.client.post('sync', {
+        vault,
+        shared_updates: sharedUpdates,
+        known_vault_version: this.meta.vaultVersion || 0,
+        known_shared_versions: knownSharedVersions
+      }, this.session.token);
 
       let merged = null;
       if (res.vault?.payload) {
@@ -245,7 +266,10 @@ export class SyncEngine {
       const conflict = Boolean(res.vault?.conflict);
       this.meta = { ...this.meta, dirty: conflict, dirtySharedIds: [], nextSyncAt: 0, lastSyncAt: Date.now() };
       this.persistMeta();
-      if (conflict) this.scheduleTimer(SYNC_DEBOUNCE_MS);
+      if (conflict) {
+        if (retryCount < 1) this.scheduleTimer(1200, retryCount + 1);
+        else this.scheduleTimer(SYNC_DEBOUNCE_MS, retryCount);
+      }
       if (!silent || sharedUpdated > 0) {
         this.notify(sharedUpdated > 0 ? t('sync.sharedUpdated', { count: sharedUpdated }) : t('sync.done'));
       }

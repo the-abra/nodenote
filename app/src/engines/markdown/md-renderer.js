@@ -1,5 +1,7 @@
 import MarkdownIt from 'markdown-it';
-import { collectImages, isImage } from '../../kernel/storage.js';
+import { collectImages, isAudio, isImage } from '../../kernel/storage.js';
+import { audioExtension } from '../audio/wav-encoder.js';
+import { icon } from '../../kernel/icons.js';
 import { t } from '../../kernel/i18n.js';
 
 const md = new MarkdownIt({ html:false, breaks:true });
@@ -12,6 +14,12 @@ md.renderer.rules.image = (tokens, index, options, env, renderer) => {
   if (/^(localmedia:|media:\/\/)/.test(src)) {
     const key = src.replace(/^(localmedia:|media:\/\/)/,'');
     const value = env.media[key];
+    if (key.startsWith('media_audio_')) {
+      if (!isAudio(value)) return `<em>${escape(t('md.missingAudio'))}</em>`;
+      const alt = renderer.renderInlineAsText(image.children || [], options, env) || t('voice.defaultName');
+      const dlName = `${alt.replace(/[^a-zA-Z0-9\p{L}_-]+/gu, '-').replace(/^-|-$/g, '') || 'voice-note'}.${audioExtension(value)}`;
+      return `<div class="md-audio-card" data-audio-key="${escape(key)}"><div class="md-audio-head"><span class="md-audio-title">${escape(alt)}</span><a class="md-audio-dl" href="${value}" download="${escape(dlName)}" title="${escape(t('voice.download'))}" aria-label="${escape(t('voice.download'))}">${icon('export')}</a></div><audio controls preload="metadata" src="${value}"></audio></div>`;
+    }
     if (!isImage(value)) return `<em>${escape(t('md.missingImage'))}</em>`;
     image.attrSet('src',value);
   }

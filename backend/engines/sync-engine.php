@@ -34,53 +34,73 @@ function handle_sync(PDO $pdo, array $user, array $body): void
     $baseVersion = (int)($vaultReq['base_version'] ?? $body['known_vault_version'] ?? 0);
     $pushPayload = valid_cipher_payload($vaultReq['payload'] ?? null);
 
-    $stmt = $pdo->prepare('SELECT version, iv, ciphertext, updated_at FROM vaults WHERE user_id = ? LIMIT 1');
-    $stmt->execute([$userId]);
-    $existing = $stmt->fetch();
     $vaultResp = ['version' => 0, 'conflict' => false, 'payload' => null];
-
-    if ($pushPayload) {
-        if (!$existing) {
-            $ins = $pdo->prepare('INSERT INTO vaults (user_id, version, iv, ciphertext, updated_at) VALUES (?, 1, ?, ?, ?)');
-            $ins->execute([$userId, $pushPayload['iv'], $pushPayload['ct'], $now]);
-            $vaultResp = ['version' => 1, 'conflict' => false, 'payload' => null];
-        } elseif ((int)$existing['version'] === $baseVersion || $baseVersion === 0) {
-            $nextVer = (int)$existing['version'] + 1;
-            $upd = $pdo->prepare('UPDATE vaults SET version = ?, iv = ?, ciphertext = ?, updated_at = ? WHERE user_id = ?');
-            $upd->execute([$nextVer, $pushPayload['iv'], $pushPayload['ct'], $now, $userId]);
-            $vaultResp = ['version' => $nextVer, 'conflict' => false, 'payload' => null];
-        } else {
-            // Conflict: return server ciphertext so the client can decrypt and LWW-merge safely.
-            $vaultResp = [
-                'version' => (int)$existing['version'],
-                'conflict' => true,
-                'payload' => ['iv' => $existing['iv'], 'ct' => $existing['ciphertext']],
-            ];
-        }
-    } elseif ($existing) {
-        $vaultResp['version'] = (int)$existing['version'];
-        if ((int)$existing['version'] > $baseVersion) {
-            $vaultResp['payload'] = ['iv' => $existing['iv'], 'ct' => $existing['ciphertext']];
-        }
-    }
-
-    // 2. Apply batched shared note updates from this client (if member)
     $sharedUpdates = is_array($body['shared_updates'] ?? null) ? $body['shared_updates'] : [];
-    foreach ($sharedUpdates as $upd) {
-        if (!is_array($upd)) continue;
-        $sid = substr(trim((string)($upd['id'] ?? '')), 0, 64);
-        $cipher = valid_cipher_payload($upd['payload'] ?? null);
-        if ($sid === '' || !$cipher) continue;
-        $mem = $pdo->prepare('SELECT 1 FROM shared_note_members WHERE shared_note_id = ? AND user_id = ? LIMIT 1');
-        $mem->execute([$sid, $userId]);
-        if (!$mem->fetch()) continue;
-        $u = $pdo->prepare(
-            'UPDATE shared_notes SET version = version + 1, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?'
-        );
-        $u->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid]);
+    $knownShared = is_array($body['known_shared_versions'] ?? null) ? $body['known_shared_versions'] : [];
+
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare('SELECT version, iv, ciphertext, updated_at FROM vaults WHERE user_id = ? LIMIT 1');
+        $stmt->execute([$userId]);
+        $existing = $stmt->fetch();
+
+        if ($pushPayload) {
+            if (!$existing) {
+                $ins = $pdo->prepare('INSERT INTO vaults (user_id, version, iv, ciphertext, updated_at) VALUES (?, 1, ?, ?, ?)');
+                $ins->execute([$userId, $pushPayload['iv'], $pushPayload['ct'], $now]);
+                $vaultResp = ['version' => 1, 'conflict' => false, 'payload' => null];
+            } elseif ((int)$existing['version'] === $baseVersion) {
+                $nextVer = (int)$existing['version'] + 1;
+                $upd = $pdo->prepare('UPDATE vaults SET version = ?, iv = ?, ciphertext = ?, updated_at = ? WHERE user_id = ?');
+                $upd->execute([$nextVer, $pushPayload['iv'], $pushPayload['ct'], $now, $userId]);
+                $vaultResp = ['version' => $nextVer, 'conflict' => false, 'payload' => null];
+            } else {
+                // Conflict (including stale/fresh baseVersion=0): return server ciphertext for client LWW merge.
+                $vaultResp = [
+                    'version' => (int)$existing['version'],
+                    'conflict' => true,
+                    'payload' => ['iv' => $existing['iv'], 'ct' => $existing['ciphertext']],
+                ];
+            }
+        } elseif ($existing) {
+            $vaultResp['version'] = (int)$existing['version'];
+            if ((int)$existing['version'] > $baseVersion) {
+                $vaultResp['payload'] = ['iv' => $existing['iv'], 'ct' => $existing['ciphertext']];
+            }
+        }
+
+        // 2. Apply batched shared note updates from this client (single membership query, no N+1)
+        if ($sharedUpdates) {
+            $memStmt = $pdo->prepare('SELECT shared_note_id FROM shared_note_members WHERE user_id = ?');
+            $memStmt->execute([$userId]);
+            $memberSet = array_fill_keys(array_column($memStmt->fetchAll(), 'shared_note_id'), true);
+            $updWithVer = $pdo->prepare(
+                'UPDATE shared_notes SET version = version + 1, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ? AND version = ?'
+            );
+            $updAny = $pdo->prepare(
+                'UPDATE shared_notes SET version = version + 1, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?'
+            );
+            foreach ($sharedUpdates as $upd) {
+                if (!is_array($upd)) continue;
+                $sid = substr(trim((string)($upd['id'] ?? '')), 0, 64);
+                $cipher = valid_cipher_payload($upd['payload'] ?? null);
+                if ($sid === '' || !$cipher || !isset($memberSet[$sid])) continue;
+                $sharedBaseVer = (int)($upd['base_version'] ?? 0);
+                if ($sharedBaseVer > 0) {
+                    $updWithVer->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid, $sharedBaseVer]);
+                } else {
+                    $updAny->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid]);
+                }
+            }
+        }
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
     }
 
-    // 3. Return all shared notes visible to this user (encrypted payload + their wrapped key)
+    // 3. Return shared notes visible to this user (delta: omit ciphertext/wrapped_key when unchanged)
     $snStmt = $pdo->prepare(
         'SELECT n.id, n.version, n.iv, n.ciphertext, n.updated_at, n.updated_by,
                 o.username AS owner_username, m.wrapped_key_json
@@ -96,15 +116,19 @@ function handle_sync(PDO $pdo, array $user, array $body): void
 
     $sharedList = [];
     foreach ($rows as $row) {
+        $id = $row['id'];
+        $ver = (int)$row['version'];
+        $unchanged = isset($knownShared[$id]) && (int)$knownShared[$id] === $ver;
         $sharedList[] = [
-            'id' => $row['id'],
-            'version' => (int)$row['version'],
+            'id' => $id,
+            'version' => $ver,
+            'unchanged' => $unchanged,
             'owner_username' => $row['owner_username'],
-            'members' => $memberMap[$row['id']] ?? [],
+            'members' => $memberMap[$id] ?? [],
             'updated_at' => (int)$row['updated_at'],
             'updated_by' => $row['updated_by'],
-            'wrapped_key' => json_decode((string)$row['wrapped_key_json'], true),
-            'payload' => ['iv' => $row['iv'], 'ct' => $row['ciphertext']],
+            'wrapped_key' => $unchanged ? null : json_decode((string)$row['wrapped_key_json'], true),
+            'payload' => $unchanged ? null : ['iv' => $row['iv'], 'ct' => $row['ciphertext']],
         ];
     }
 
