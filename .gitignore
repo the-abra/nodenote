@@ -27,3 +27,11 @@ deploy/redirect.url
 .vscode/
 .idea/
 *.swp
+
+# Android Build Output & Local Config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.iml
+android/app/*.iml

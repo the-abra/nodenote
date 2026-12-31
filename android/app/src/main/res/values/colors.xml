@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="space_bg">#03060b</color>
+    <color name="space_surface">#0d1320</color>
+    <color name="accent_cyan">#38bdf8</color>
+</resources>
