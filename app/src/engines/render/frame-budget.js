@@ -12,7 +12,7 @@ export class FrameBudget {
   }
 
   wake() {
-    this.restAt = performance.now() + (this.lite ? 1800 : 4400);
+    this.restAt = performance.now() + (this.lite ? 4500 : 12000);
   }
 
   ratio(width, height) {
@@ -21,27 +21,40 @@ export class FrameBudget {
   }
 
   // Downgrade only on sustained pressure during interaction, never on
-  // startup, returning to a tab, or a single delayed frame.
+  // startup, returning to a tab, or a single delayed frame. Recover when fast.
   sample(delta, interval) {
-    if (this.constrained || this.fallback || delta > 180) return false;
-    if (delta > interval * 1.65) this.pressure += 2;
-    else this.pressure = Math.max(0, this.pressure - 1);
-    this.constrained = this.pressure >= 20;
-    return this.constrained;
+    if (this.fallback || delta > 180) return false;
+    if (!this.constrained) {
+      if (delta > interval * 1.65) this.pressure += 2;
+      else this.pressure = Math.max(0, this.pressure - 1);
+      if (this.pressure >= 20) {
+        this.constrained = true;
+        return true;
+      }
+      return false;
+    }
+    if (delta <= interval * 1.15) this.pressure = Math.max(0, this.pressure - 1);
+    else this.pressure = Math.min(20, this.pressure + 1);
+    if (this.pressure === 0) {
+      this.constrained = false;
+      return true;
+    }
+    return false;
   }
 
   interval(active, spin, count) {
-    if (this.fallback) return 1000 / 20;
-    if (!active) return 1000 / (this.lite || count > 160 ? 15 : 24);
-    if (this.constrained) return 1000 / 24;
-    return 1000 / (this.lite || spin || count > 160 ? 30 : 60);
+    if (this.fallback) return 1000 / 24;
+    if (this.constrained) return 1000 / (active ? 36 : 24);
+    if (!active) return 1000 / (this.lite || count > 200 ? 30 : 60);
+    return 1000 / (count > 240 ? 45 : 60);
   }
 
   due(now, interval) {
     if (!this.last) this.next = now;
     else if (interval !== this.intervalMs) this.next = this.last + interval;
     this.intervalMs = interval;
-    if (now + 1 < this.next) return false;
+    const slack = interval <= 18 ? 2 : 1;
+    if (now + slack < this.next) return false;
     this.next = Math.max(this.next + interval, now + interval * .5);
     return true;
   }

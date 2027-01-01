@@ -1,12 +1,12 @@
 // Keep the camera usable on tablets, shared-memory laptops and small screens.
 export function isLowPower(gl) {
   if (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) <= 745 ||
-    (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 4) <= 8 ||
+    (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4 ||
     navigator.connection?.saveData) return true;
   // Optional local hint. Never store or transmit the renderer string. Browsers
   // can withhold it, so frame pacing also responds to real slow frames.
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
-  return !gl || Boolean(info && /Intel|Iris|Vega|Radeon(?:\(TM\))? (?:Graphics|\d{3}M\b)|SwiftShader|llvmpipe/i
+  return !gl || Boolean(info && /Intel|Iris|Vega|Radeon(?:\(TM\))? (?:Graphics|\d{3}M\b)|Mali-|PowerVR|Adreno \(TM\) [3456]\d\d|SwiftShader|llvmpipe/i
     .test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
 }
 

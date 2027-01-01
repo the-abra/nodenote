@@ -6,19 +6,41 @@ import { parseMarkdown, escapeHtml } from '../src/engines/markdown/md-parser.js'
 test('frame pacing follows elapsed time and only adapts after sustained pressure', () => {
   for (const refresh of [60, 90, 120, 144]) {
     const budget = new FrameBudget(true, false);
-    const interval = budget.interval(true, false, 9);
-    let frames = 0;
+    const activeInterval = budget.interval(true, false, 9);
+    const ambientInterval = budget.interval(false, false, 9);
+    let activeFrames = 0;
     for (let i = 0; i < refresh * 3; i++) {
       const now = 100 + 1000 * i / refresh;
-      if (!budget.due(now, interval)) continue;
+      if (!budget.due(now, activeInterval)) continue;
       budget.last = now;
-      frames++;
+      activeFrames++;
     }
-    expect(frames).toBe(90);
-    expect(budget.sample(300, interval)).toBe(false);
-    for (let i = 0; i < 9; i++) expect(budget.sample(70, interval)).toBe(false);
-    expect(budget.sample(70, interval)).toBe(true);
-    expect(budget.interval(true, false, 9)).toBeCloseTo(1000 / 24);
+    expect(activeFrames).toBe(180);
+
+    const ambBudget = new FrameBudget(true, false);
+    let ambientFrames = 0;
+    for (let i = 0; i < refresh * 3; i++) {
+      const now = 100 + 1000 * i / refresh;
+      if (!ambBudget.due(now, ambientInterval)) continue;
+      ambBudget.last = now;
+      ambientFrames++;
+    }
+    expect(ambientFrames).toBe(90);
+
+    // Single long stall is ignored; sustained slow frames throttle down.
+    expect(budget.sample(300, activeInterval)).toBe(false);
+    for (let i = 0; i < 9; i++) expect(budget.sample(70, activeInterval)).toBe(false);
+    expect(budget.sample(70, activeInterval)).toBe(true);
+    expect(budget.constrained).toBe(true);
+    expect(budget.interval(true, false, 9)).toBeCloseTo(1000 / 36);
+    expect(budget.interval(false, false, 9)).toBeCloseTo(1000 / 24);
+
+    // Sustained fast frames recover back to full speed.
+    const slowInterval = budget.interval(true, false, 9);
+    for (let i = 0; i < 19; i++) expect(budget.sample(16, slowInterval)).toBe(false);
+    expect(budget.sample(16, slowInterval)).toBe(true);
+    expect(budget.constrained).toBe(false);
+    expect(budget.interval(true, false, 9)).toBeCloseTo(1000 / 60);
   }
 });
 
@@ -47,23 +69,31 @@ const resting = page => page.waitForFunction(() => {
   return scene?.sky.maps.milky?.width && !scene.lost && !scene.frame && scene.zoom;
 });
 
-test('Iris profile sleeps, wakes on interaction and does no GL work while typing', async ({ page }) => {
+test('Iris profile animates by default, sleeps while editing and supports optional pauseIdle', async ({ page }) => {
   await page.goto('./');
-  await resting(page);
+  await page.waitForFunction(() => {
+    const scene = window.nodeManager?.sceneManager;
+    return scene?.sky.maps.milky?.width && !scene.lost && scene.zoom;
+  });
   const stats = await page.evaluate(() => {
     const scene = window.nodeManager.sceneManager;
     return {
-      lite: scene.lite, pixels: scene.canvas.width * scene.canvas.height,
+      lite: scene.lite, pauseIdle: scene.prefs.pauseIdle,
+      pixels: scene.canvas.width * scene.canvas.height,
       sky: scene.sky.maps.milky.width, flags: scene.gl.getContextAttributes(), draws: window.gpu.clear
     };
   });
   expect(stats.lite).toBe(true);
+  expect(stats.pauseIdle).toBe(false);
   expect(stats.sky).toBe(2048);
   expect(stats.pixels).toBeLessThan(1282000);
   expect(stats.flags).toMatchObject({ antialias: false, depth: false });
   expect(stats.draws).toBeGreaterThan(0);
-  await page.waitForTimeout(350);
-  expect(await page.evaluate(() => window.gpu.clear)).toBe(stats.draws);
+
+  // Keeps animating smoothly without freezing while idle.
+  await page.waitForFunction(count => window.gpu.clear > count + 2, stats.draws);
+
+  // Opening a note stops the WebGL loop and typing performs zero GL work.
   await page.click('[data-id=atlas]');
   await page.click('#btn-toggle-edit');
   await resting(page);
@@ -74,15 +104,24 @@ test('Iris profile sleeps, wakes on interaction and does no GL work while typing
   await area.pressSequentially('testing a quiet editor', { delay: 20 });
   await page.waitForFunction(() => !window.syncEngine.workspace.pending);
   expect(await page.evaluate(() => window.gpu)).toEqual(before);
+
+  // Optional pauseIdle persists across reload and puts the idle scene to sleep.
   await page.keyboard.press('Escape');
   await page.click('#btn-close-modal');
   await page.evaluate(() => document.querySelector('[data-pref=pauseIdle]').click());
   await page.reload();
   await page.waitForFunction(() => window.nodeManager?.sceneManager.zoom);
-  expect(await page.evaluate(() => window.nodeManager.sceneManager.prefs.pauseIdle)).toBe(false);
-  await page.waitForTimeout(2150);
-  const count = await page.evaluate(() => window.gpu.clear);
-  await page.waitForFunction(count => window.gpu.clear > count, count);
+  expect(await page.evaluate(() => window.nodeManager.sceneManager.prefs.pauseIdle)).toBe(true);
+  await page.evaluate(() => {
+    const s = window.nodeManager.sceneManager;
+    s.budget.restAt = performance.now() - 1;
+  });
+  await resting(page);
+  const asleepDraws = await page.evaluate(() => window.gpu.clear);
+  await page.waitForTimeout(250);
+  expect(await page.evaluate(() => window.gpu.clear)).toBe(asleepDraws);
+  await page.evaluate(() => window.nodeManager.sceneManager.wake());
+  await page.waitForFunction(count => window.gpu.clear > count, asleepDraws);
   expect(await page.pageErrors()).toEqual([]);
 });
 

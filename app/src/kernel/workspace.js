@@ -13,7 +13,7 @@ export function preferences() {
     radar: true,
     motion: !matchMedia('(prefers-reduced-motion: reduce)').matches,
     spin: false,
-    pauseIdle: true,
+    pauseIdle: false,
     sounds: false,
     sky: 'milky', // Default background: Milky Way galaxy
     lang: detectBrowserLang()
