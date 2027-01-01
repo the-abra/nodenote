@@ -63,10 +63,19 @@ export class SearchEngine {
   showResults() {
     const query = foldText(this.inputEl.value.trim());
     const result = [], other = [];
-    for (const node of this.nodeManager.nodes.values()) {
-      if (foldText(node.title).includes(query)) result.push(node);
-      else if (other.length < 30 && foldText(node.content).includes(query)) other.push(node);
-      if (result.length === 30) break;
+    if (!query) {
+      for (const node of this.nodeManager.nodes.values()) {
+        result.push(node);
+        if (result.length === 30) break;
+      }
+    } else {
+      for (const node of this.nodeManager.nodes.values()) {
+        const view = node.view;
+        const title = view.foldedTitle ??= foldText(node.title);
+        if (title.includes(query)) result.push(node);
+        else if (other.length < 30 && (view.foldedContent ??= foldText(node.content)).includes(query)) other.push(node);
+        if (result.length === 30) break;
+      }
     }
     this.matchedNodes = result.concat(other).slice(0, 30);
     const items = document.createDocumentFragment();

@@ -5,8 +5,8 @@ import { $ } from '../../kernel/dom.js';
 import { SketchModal } from './sketch-modal.js';
 import { VoiceRecorderModal } from '../audio/voice-recorder.js';
 import { renderRelationships, renderSharing } from './note-meta.js';
-import { renderMarkdown } from './md-renderer.js';
-import { attachImagePromise, attachMediaTools, attachMobileDrawer, attachSurfaceGestures, attachVoiceDictation } from './editor-tools.js';
+import { NotePreview } from './note-preview.js';
+import { attachMedia, attachMediaTools, attachMobileDrawer, attachSurfaceGestures, attachVoiceDictation } from './editor-tools.js';
 
 const heading = text => text.match(/^#{1,6}[ \t]+(.+?)\s*$/m)?.[1].trim();
 
@@ -28,7 +28,7 @@ export class EditorEngine {
     this.activeNodeId = null;
     this.mode = 'preview';
     this.openTab = 'note';
-    this.versions = new WeakMap();
+    this.preview = new NotePreview(this.previewOutput, this.notify);
     this.initUI();
     for (const btn of this.modalEl.querySelectorAll('[data-md]')) {
       btn.addEventListener('click', () => this.insert(btn.dataset.md, btn.dataset.end));
@@ -40,7 +40,7 @@ export class EditorEngine {
   }
 
   get node() { return this.nodeManager.nodes.get(this.activeNodeId); }
-  attach(keyPromise, name) { return attachImagePromise(this, keyPromise, name); }
+  attach(keyPromise, name) { return attachMedia(this, keyPromise, name); }
 
   initUI() {
     $('btn-close-modal').addEventListener('click', () => this.close());
@@ -128,7 +128,8 @@ export class EditorEngine {
       const wiki = e.target.dataset.wiki;
       if (tag) { this.close(); this.nodeManager.filterByTag(tag); }
       else if (wiki) {
-        const dest = this.nodeManager.getAllNodes().find(n => foldText(n.title) === foldText(wiki));
+        const target = foldText(wiki);
+        const dest = this.nodeManager.getAllNodes().find(n => (n.view.foldedTitle ??= foldText(n.title)) === target);
         if (dest) this.open(dest.id);
         else this.notify(t('editor.wikiNotFound'));
       } else if (e.target.matches('img')) {
@@ -176,6 +177,7 @@ export class EditorEngine {
     if (this.activeNodeId !== nodeId) this.stopDictation();
     this.nodeManager.setHover(null);
     this.nodeManager.selectNode(nodeId);
+    this.preview.clear();
     this.activeNodeId = nodeId;
     this.modalEl.classList.remove('hidden');
     document.body.classList.add('editing');
@@ -204,6 +206,7 @@ export class EditorEngine {
     toggleBtn.setAttribute('aria-pressed', String(this.mode === 'edit'));
 
     if (this.mode === 'edit') {
+      this.preview.clear();
       if (focusTitle) { this.titleInput.focus({ preventScroll: true }); this.titleInput.select(); }
       else this.textarea.focus({ preventScroll: true });
     } else {
@@ -234,12 +237,12 @@ export class EditorEngine {
     this.mode = 'preview';
     this.modalEl.dataset.mode = 'preview';
     this.activeNodeId = null;
+    this.preview.clear();
     this.nodeManager.selectNode(null);
     this.modalEl.classList.add('hidden');
     document.body.classList.remove('editing');
     this.nodeManager.sceneManager.returnFromNote();
     if (this.nodeManager.sceneManager.deferredResize) this.nodeManager.sceneManager.resize();
-    this.workspace.cleanMedia();
   }
 
   tab(name, render = true) {
@@ -250,6 +253,7 @@ export class EditorEngine {
     }
     for (const pane of this.modalEl.querySelectorAll('.tab-content')) pane.classList.toggle('active', pane.id === 'tab-' + name);
     if (name === 'settings') {
+      this.preview.clear();
       if (this.mode === 'edit') this.setMode('preview');
       this.renderRelationships();
       this.renderSharing();
@@ -267,21 +271,9 @@ export class EditorEngine {
   renderRelationships() { return renderRelationships(this); }
   renderSharing() { return renderSharing(this); }
 
-  async renderPreview() {
-    const output = this.previewOutput;
-    const version = (this.versions.get(output) ?? 0) + 1;
-    this.versions.set(output, version);
-    const text = this.textarea.value;
-    if (!text.trim()) {
-      output.innerHTML = `<p class="empty-preview-hint">${t('editor.emptyPreviewHint')}</p>`;
-      return;
-    }
-    try {
-      const html = await renderMarkdown(text);
-      if (this.versions.get(output) === version && text === this.textarea.value) output.innerHTML = html;
-    } catch {
-      output.textContent = text;
-      this.notify(t('editor.previewFailed'));
+  renderPreview() {
+    if (this.activeNodeId && this.openTab === 'note' && this.mode === 'preview') {
+      return this.preview.render(this.textarea.value);
     }
   }
 
@@ -299,6 +291,7 @@ export class EditorEngine {
     const recognition = this.dictation;
     this.dictation = null;
     recognition?.abort();
+    if (recognition) window.mediaPlayer?.resume(recognition);
     $('btn-voice-dictate').setAttribute('aria-pressed', 'false');
   }
 }

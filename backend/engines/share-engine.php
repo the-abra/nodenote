@@ -33,9 +33,10 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
     }
 
     $now = now_ms();
+    $media = null;
     $pdo->beginTransaction();
     try {
-        $noteStmt = $pdo->prepare('SELECT owner_id, version FROM shared_notes WHERE id = ? LIMIT 1');
+        $noteStmt = $pdo->prepare('SELECT owner_id, version FROM shared_notes WHERE id = ? LIMIT 1 FOR UPDATE');
         $noteStmt->execute([$sharedId]);
         $existing = $noteStmt->fetch();
 
@@ -54,12 +55,19 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
                 $pdo->rollBack();
                 json_out(['ok' => false, 'error' => 'forbidden'], 403);
             }
+            if (isset($body['media']) && (int)($body['base_version'] ?? 0) !== (int)$existing['version']) {
+                $pdo->rollBack();
+                json_out(['ok' => false, 'error' => 'share_conflict'], 409);
+            }
             $version = (int)$existing['version'] + 1;
             $ownerId = (int)$existing['owner_id'];
             $upd = $pdo->prepare('UPDATE shared_notes SET version = ?, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?');
             $upd->execute([$version, $cipher['iv'], $cipher['ct'], $now, $username, $sharedId]);
         }
 
+        if (array_key_exists('media', $body)) {
+            $media = save_media($pdo, true, $sharedId, $body['media']);
+        }
         $upsertMember = $pdo->prepare(
             'INSERT INTO shared_note_members (shared_note_id, user_id, wrapped_key_json, added_at)
              VALUES (?, ?, ?, ?)
@@ -68,6 +76,9 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
         $upsertMember->execute([$sharedId, $userId, $ownerWrappedJson, $now]);
         $upsertMember->execute([$sharedId, $recipientId, $peerWrappedJson, $now]);
         $pdo->commit();
+    } catch (InvalidArgumentException $e) {
+        $pdo->rollBack();
+        json_out(['ok' => false, 'error' => 'invalid_media'], 400);
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
@@ -84,6 +95,7 @@ function handle_share_note(PDO $pdo, array $user, array $body): void
         'version' => $version,
         'owner_username' => $ownerName,
         'members' => $members,
+        'media_state' => $media,
     ]);
 }
 

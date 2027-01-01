@@ -1,6 +1,10 @@
 # Nodenote unified htdocs Apache config (InfinityFree compatible)
 DirectoryIndex index.html index.php
 
+<IfModule mod_mime.c>
+  AddType audio/webm .webm
+</IfModule>
+
 <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|\..*)$">
   Require all denied
 </FilesMatch>
@@ -25,7 +29,7 @@ DirectoryIndex index.html index.php
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
   # Cache static media & icons for 30 days
-  <FilesMatch "\.(png|svg|mp4)$">
+  <FilesMatch "\.(png|svg|webm)$">
     Header set Cache-Control "public, max-age=2592000"
   </FilesMatch>
   <FilesMatch "^(index\.html|sw\.js|manifest\.json|config\.json|api\.php)$">

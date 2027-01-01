@@ -9,19 +9,18 @@ const vertexShader = `
   attribute vec2 uv;
   attribute vec3 start, finish, mid, colorA, colorB;
   attribute vec2 style;
-  uniform mat4 projectionMatrix;
-  uniform mat4 viewMatrix;
+  uniform mat4 viewProjectionMatrix;
   uniform vec2 viewport;
+  uniform float time;
   varying vec3 tint;
-  varying vec4 path;
+  varying vec3 path;
   varying float intensity;
 
   void main() {
-    mat4 mvp = projectionMatrix * viewMatrix;
     float t = uv.x;
-    vec4 a = mvp * vec4(start, 1.);
-    vec4 b = mvp * vec4(finish, 1.);
-    vec4 c = mvp * vec4(mid, 1.);
+    vec4 a = viewProjectionMatrix * vec4(start, 1.);
+    vec4 b = viewProjectionMatrix * vec4(finish, 1.);
+    vec4 c = viewProjectionMatrix * vec4(mid, 1.);
     vec4 n = mix(a,c,t), m = mix(c,b,t);
     vec4 center = mix(n, m, t);
     vec2 dir = (m.xy*n.w - n.xy*m.w) * viewport;
@@ -30,25 +29,28 @@ const vertexShader = `
     center.xy += normal * (2.*width / viewport) * center.w;
     gl_Position = center;
     tint = mix(colorA, colorB, t);
-    path = vec4(t, width, length((a.xy/max(a.w,1.)-b.xy/max(b.w,1.))*viewport)*.5, style.x);
+    float phase = fract(time*(.062+style.x*.06)+style.x*5.);
+    path = vec3(t-phase, width, length((a.xy/max(a.w,1.)-b.xy/max(b.w,1.))*viewport)*.5);
     intensity = style.y;
   }
 `;
 const fragmentShader = `
-  uniform float time;
+  precision mediump float;
   varying vec3 tint;
-  varying vec4 path;
+  varying vec3 path;
   varying float intensity;
 
   void main() {
     float x = path.x, d = abs(path.y), lengthPx = path.z;
-    float phase = fract(time*(.062+path.w*.06)+path.w*5.);
-    float p = (x-phase)*lengthPx;
-    float spark = exp(-.58*(p*p+d*d));
-    float glow = exp(-length(vec2(p,path.y))*.6);
+    float p = x*lengthPx;
+    float flare = 0.;
+    if (abs(p) < 12.) {
+      float d2 = p*p+d*d;
+      flare = exp(-.58*d2) + .46*exp(-sqrt(d2)*.6);
+    }
     float tail = exp(-abs(p)*(.076+.2*step(0.,p)));
     float line = 1.-smoothstep(.13,.96,d);
-    float a = line*(.47+.37*tail)+.12*exp(-d*.54) + spark + .46*glow;
+    float a = line*(.47+.37*tail)+.12*exp(-d*.54) + flare;
     gl_FragColor = vec4(mix(tint,vec3(.98,1.,1.), .13 + .7*tail), a*intensity);
   }
 `;
@@ -59,10 +61,11 @@ const colorRgb = Object.fromEntries(
 );
 
 export function controlPoint(a, b, phase, point) {
+  const dx = b.x - a.x, dy = b.y - a.y;
   const bend = (phase > .5 ? 1 : -1) * (.12 + phase * .18);
-  point.x = (a.x + b.x) * .5 + (b.y - a.y) * bend;
-  point.y = (a.y + b.y) * .5 - (b.x - a.x) * bend;
-  point.z = (a.z + b.z) * .5 + (phase - .5) * Math.hypot(b.y - a.y, b.x - a.x) * .42;
+  point.x = (a.x + b.x) * .5 + dy * bend;
+  point.y = (a.y + b.y) * .5 - dx * bend;
+  point.z = (a.z + b.z) * .5 + (phase - .5) * Math.sqrt(dx * dx + dy * dy) * .42;
   return point;
 }
 
@@ -103,7 +106,7 @@ export class Filaments {
 
     this.program = compileProgram(gl, vertexShader, fragmentShader);
     if (!this.program) return;
-    this._u = getUniforms(gl, this.program, ['projectionMatrix', 'viewMatrix', 'viewport', 'time']);
+    this._u = getUniforms(gl, this.program, ['viewProjectionMatrix', 'viewport', 'time']);
     const attribs = getAttribs(gl, this.program, ['position', 'uv', 'start', 'finish', 'mid', 'colorA', 'colorB', 'style']);
 
     const ribbon = buildRibbon(lite ? 24 : 48);
@@ -125,6 +128,7 @@ export class Filaments {
   allocate(count) {
     if (count <= this.capacity) return;
     this.capacity = ceilPowerOfTwo(Math.max(16, count));
+    this._fullUpload = true;
     const gl = this.gl;
     this._arrays = {};
     for (const [key, dim] of INSTANCE_FIELDS) {
@@ -142,48 +146,93 @@ export class Filaments {
       return;
     }
     this.allocate(connections.size);
+    const full = this._fullUpload || connections.size !== this.instanceCount;
     const { start, finish, mid, colorA, colorB, style } = this._arrays;
+    let pFirst = Infinity, pLast = -1;
+    let cFirst = Infinity, cLast = -1;
+    let sFirst = Infinity, sLast = -1;
+    const fround = Math.fround;
     let i = 0;
     const strength = Math.min(1, Math.sqrt(35 / connections.size));
     for (const link of connections.values()) {
       const a = nodes.get(link.fromId), b = nodes.get(link.toId);
       const p = a.position, q = b.position;
-      const phase = hash(link.id);
+      const phase = link._phase ?? hash(link.id);
       const m = controlPoint(p, q, phase, this.mid);
       const cA = colorRgb[a.color] || colorRgb.default;
       const cB = colorRgb[b.color] || colorRgb.default;
       const o3 = i * 3, o2 = i * 2;
-      start[o3] = p.x; start[o3 + 1] = p.y; start[o3 + 2] = p.z;
-      finish[o3] = q.x; finish[o3 + 1] = q.y; finish[o3 + 2] = q.z;
-      mid[o3] = m.x; mid[o3 + 1] = m.y; mid[o3 + 2] = m.z;
-      colorA[o3] = cA[0]; colorA[o3 + 1] = cA[1]; colorA[o3 + 2] = cA[2];
-      colorB[o3] = cB[0]; colorB[o3 + 1] = cB[1]; colorB[o3 + 2] = cB[2];
+      const px = fround(p.x), py = fround(p.y), pz = fround(p.z);
+      const qx = fround(q.x), qy = fround(q.y), qz = fround(q.z);
+      const mx = fround(m.x), my = fround(m.y), mz = fround(m.z);
+      if (full || start[o3] !== px || start[o3 + 1] !== py || start[o3 + 2] !== pz ||
+          finish[o3] !== qx || finish[o3 + 1] !== qy || finish[o3 + 2] !== qz ||
+          mid[o3] !== mx || mid[o3 + 1] !== my || mid[o3 + 2] !== mz) {
+        start[o3] = px; start[o3 + 1] = py; start[o3 + 2] = pz;
+        finish[o3] = qx; finish[o3 + 1] = qy; finish[o3 + 2] = qz;
+        mid[o3] = mx; mid[o3 + 1] = my; mid[o3 + 2] = mz;
+        if (o3 < pFirst) pFirst = o3;
+        if (o3 + 2 > pLast) pLast = o3 + 2;
+      }
+      const rA = fround(cA[0]), gA = fround(cA[1]), bA = fround(cA[2]);
+      const rB = fround(cB[0]), gB = fround(cB[1]), bB = fround(cB[2]);
+      if (full || colorA[o3] !== rA || colorA[o3 + 1] !== gA || colorA[o3 + 2] !== bA ||
+          colorB[o3] !== rB || colorB[o3 + 1] !== gB || colorB[o3 + 2] !== bB) {
+        colorA[o3] = rA; colorA[o3 + 1] = gA; colorA[o3 + 2] = bA;
+        colorB[o3] = rB; colorB[o3 + 1] = gB; colorB[o3 + 2] = bB;
+        if (o3 < cFirst) cFirst = o3;
+        if (o3 + 2 > cLast) cLast = o3 + 2;
+      }
       const opacity = Math.min(a.view.opacity, b.view.opacity);
       const active = a.view.active || b.view.active;
-      style[o2] = phase;
-      style[o2 + 1] = opacity * (active ? 1.65 : strength);
+      const fp = fround(phase);
+      const fi = fround(opacity * (active ? 1.65 : strength));
+      if (full || style[o2] !== fp || style[o2 + 1] !== fi) {
+        style[o2] = fp;
+        style[o2 + 1] = fi;
+        if (o2 < sFirst) sFirst = o2;
+        if (o2 + 1 > sLast) sLast = o2 + 1;
+      }
       i++;
     }
+    this._fullUpload = false;
     this.instanceCount = this.mesh.geometry.instanceCount = i;
     const gl = this.gl;
-    for (const [key, dim] of INSTANCE_FIELDS) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs[key]);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._arrays[key].subarray(0, i * dim));
+    if (full) {
+      for (const [key, dim] of INSTANCE_FIELDS) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs[key]);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._arrays[key].subarray(0, i * dim));
+      }
+    } else {
+      if (pFirst <= pLast) {
+        const len = pLast - pFirst + 1;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.start);
+        gl.bufferSubData(gl.ARRAY_BUFFER, pFirst * 4, start, pFirst, len);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.finish);
+        gl.bufferSubData(gl.ARRAY_BUFFER, pFirst * 4, finish, pFirst, len);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.mid);
+        gl.bufferSubData(gl.ARRAY_BUFFER, pFirst * 4, mid, pFirst, len);
+      }
+      if (cFirst <= cLast) {
+        const len = cLast - cFirst + 1;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.colorA);
+        gl.bufferSubData(gl.ARRAY_BUFFER, cFirst * 4, colorA, cFirst, len);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.colorB);
+        gl.bufferSubData(gl.ARRAY_BUFFER, cFirst * 4, colorB, cFirst, len);
+      }
+      if (sFirst <= sLast) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._bufs.style);
+        gl.bufferSubData(gl.ARRAY_BUFFER, sFirst * 4, style, sFirst, sLast - sFirst + 1);
+      }
     }
   }
 
-  draw(gl, camera, time, width, height) {
+  draw(gl, viewProjection, time, width, height) {
     if (!this.mesh.visible || !this.instanceCount || !this.program) return 0;
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.disable(gl.CULL_FACE);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
 
-    gl.uniformMatrix4fv(this._u.projectionMatrix, false, camera.projectionMatrix.elements);
-    gl.uniformMatrix4fv(this._u.viewMatrix, false, camera.matrixWorldInverse.elements);
+    gl.uniformMatrix4fv(this._u.viewProjectionMatrix, false, viewProjection.elements);
     gl.uniform2f(this._u.viewport, width, height);
     gl.uniform1f(this._u.time, time);
 

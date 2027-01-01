@@ -7,12 +7,14 @@ const KEY_STORE = 'keys';
 
 export function b64Encode(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (arr.toBase64) return arr.toBase64();
   let bin = '';
   for (let i = 0; i < arr.length; i += 0x8000) bin += String.fromCharCode(...arr.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
 export function b64Decode(str) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(str);
   const bin = atob(str);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

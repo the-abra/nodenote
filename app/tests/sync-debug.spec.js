@@ -165,3 +165,40 @@ test('narrow desktop viewport without focused input does not falsely toggle keyb
   const kbOpen = await page.evaluate(() => document.body.classList.contains('keyboard-open'));
   expect(kbOpen).toBe(false);
 });
+
+test('SyncEngine restores stored session keys on reload without ReferenceError and 3-way merge modal cancels cleanly', async ({ page }) => {
+  await open(page);
+  // Seed a session + WebCrypto keys in IndexedDB, then reload to exercise init() -> loadSessionKeys().
+  await page.evaluate(async () => {
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    await new Promise(resolve => {
+      const req = indexedDB.open('NodenoteKeysDB', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('keys')) req.result.createObjectStore('keys'); };
+      req.onsuccess = () => {
+        const tx = req.result.transaction('keys', 'readwrite');
+        tx.objectStore('keys').put(key, 'masterKey');
+        tx.objectStore('keys').put(pair.privateKey, 'privateKey');
+        tx.oncomplete = () => resolve();
+      };
+    });
+    localStorage.setItem('nodenote.sync.session', JSON.stringify({ token: 't'.repeat(64), userId: 1, username: 'alice' }));
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.syncEngine?.ready);
+  const unlocked = await page.evaluate(async () => {
+    await window.syncEngine.ready;
+    return window.syncEngine.isUnlocked;
+  });
+  expect(unlocked).toBe(true);
+
+  // Verify 3-way confirm dialog returns null on Cancel/Escape without altering local notes.
+  const choicePromise = page.evaluate(() => {
+    window._mergeChoice = window.syncEngine.ask('Title', 'Body', 'Merge', false, 'Cancel', 'Replace');
+    return true;
+  });
+  await choicePromise;
+  await expect(page.locator('#confirm-alternate')).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => window._mergeChoice)).toBeNull();
+});

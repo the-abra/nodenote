@@ -75,13 +75,13 @@ export function sanitizeGraphForSync(graph) {
       isBookmarked: Boolean(n.isBookmarked),
       status: n.status ?? 'in_progress',
       baseRadius: n.baseRadius ?? 31,
-      position: n.position ?? { x: 0, y: 0, z: 0 },
+      position: n.position ? { x: n.position.x, y: n.position.y, z: n.position.z } : { x: 0, y: 0, z: 0 },
       glyph: n.glyph ?? 'note',
       updatedAt: Number(n.updatedAt ?? Date.now()),
       ...(n.sharedId ? {
         sharedId: n.sharedId,
         sharedOwner: n.sharedOwner ?? '',
-        sharedMembers: Array.isArray(n.sharedMembers) ? n.sharedMembers : []
+        sharedMembers: Array.isArray(n.sharedMembers) ? [...n.sharedMembers] : []
       } : {})
     })),
     connections: (graph.connections ?? []).map(c => ({ id: c.id, fromId: c.fromId, toId: c.toId })),

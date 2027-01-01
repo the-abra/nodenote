@@ -87,6 +87,8 @@
 .waveform { display:flex; gap:2px; align-items:center; height:17px; }
 .waveform i { width:1.6px; border-radius:4px; background:var(--accent); animation:beat .83s ease-in-out infinite alternate; }
 .paused .waveform i { opacity:.78; animation:none; }
+.player:not(:hover) .waveform i, .lite .player .waveform i { animation:none; }
+.player:not(.paused) .waveform { filter:drop-shadow(0 0 3px #fff4); }
 .volume-button { margin-left:-6px; color:var(--mist); }
 .volume-button .icon { width:18px; }
 @keyframes beat { from { transform:scaleY(.34); } to { transform:scaleY(1.08); } }

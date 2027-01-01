@@ -1,4 +1,4 @@
-import { Vec2, Vec3, Quat, clamp } from '../../kernel/math3d.js';
+import { Vec2, Vec3, clamp } from '../../kernel/math3d.js';
 
 const EPS = 1e-6;
 const TWO_PI = Math.PI * 2;
@@ -33,7 +33,6 @@ export class OrbitControls {
     this._panVec = new Vec3();
     this._lastPosition = new Vec3(NaN, NaN, NaN);
     this._lastTarget = new Vec3(NaN, NaN, NaN);
-    this._lastQuat = new Quat(NaN, NaN, NaN, NaN);
     this._rotateStart = new Vec2();
     this._rotateEnd = new Vec2();
     this._rotateDelta = new Vec2();
@@ -145,13 +144,13 @@ export class OrbitControls {
         this._rotateLeft((TWO_PI * this._rotateDelta.x / h) * this.rotateSpeed);
         this._rotateUp((TWO_PI * this._rotateDelta.y / h) * this.rotateSpeed);
         this._rotateStart.copy(this._rotateEnd);
-        this.update();
+        this._emit('input');
       } else if (this._state === STATE.PAN) {
         this._panEnd.set(e.clientX, e.clientY);
         this._panDelta.subVectors(this._panEnd, this._panStart);
         this._pan(this._panDelta.x * this.panSpeed, this._panDelta.y * this.panSpeed);
         this._panStart.copy(this._panEnd);
-        this.update();
+        this._emit('input');
       } else if (this._state === STATE.TOUCH_DOLLY_PAN && this._pointers.length >= 2) {
         const other = this._secondPointer(e);
         if (!other) return;
@@ -166,7 +165,7 @@ export class OrbitControls {
         this._panDelta.subVectors(this._panEnd, this._panStart);
         this._pan(this._panDelta.x * this.panSpeed, this._panDelta.y * this.panSpeed);
         this._panStart.copy(this._panEnd);
-        this.update();
+        this._emit('input');
       }
     });
 
@@ -191,7 +190,6 @@ export class OrbitControls {
       e.preventDefault();
       this._zoomScale(e.deltaY);
       this._emit('start');
-      this.update();
     }, { passive: false });
   }
 
@@ -213,10 +211,12 @@ export class OrbitControls {
       this._rotateLeft((TWO_PI / 60) * this.autoRotateSpeed * step);
     }
 
+    // Same easing in seconds at 30, 60 and high-refresh display rates.
+    const damping = 1 - Math.pow(1 - this.dampingFactor, dt > 0 ? dt * 60 : 1);
     if (this.enableDamping) {
-      this._spherical.theta += this._sphericalDelta.theta * this.dampingFactor;
-      this._spherical.phi += this._sphericalDelta.phi * this.dampingFactor;
-      this.target.addScaledVector(this._panOffset, this.dampingFactor);
+      this._spherical.theta += this._sphericalDelta.theta * damping;
+      this._spherical.phi += this._sphericalDelta.phi * damping;
+      this.target.addScaledVector(this._panOffset, damping);
     } else {
       this._spherical.theta += this._sphericalDelta.theta;
       this._spherical.phi += this._sphericalDelta.phi;
@@ -237,7 +237,7 @@ export class OrbitControls {
     cam.lookAt(this.target);
 
     if (this.enableDamping) {
-      const keep = 1 - this.dampingFactor;
+      const keep = 1 - damping;
       this._sphericalDelta.theta *= keep;
       this._sphericalDelta.phi *= keep;
       this._panOffset.multiplyScalar(keep);
@@ -251,13 +251,13 @@ export class OrbitControls {
     }
     this._scale = 1;
 
+    // Orientation is determined entirely by eye + target. An angle test
+    // against an unnormalised float32 quaternion can keep a still scene awake.
     const changed = Number.isNaN(this._lastPosition.x)
       || cam.position.distanceTo(this._lastPosition) > EPS
-      || this.target.distanceTo(this._lastTarget) > EPS
-      || this._lastQuat.angleTo(cam.quaternion) > EPS;
+      || this.target.distanceTo(this._lastTarget) > EPS;
     this._lastPosition.copy(cam.position);
     this._lastTarget.copy(this.target);
-    this._lastQuat.copy(cam.quaternion);
     if (changed) this._emit('change');
     return changed;
   }

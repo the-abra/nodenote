@@ -1,346 +1,187 @@
-import { audioMarkup, saveAudio } from '../../kernel/storage.js';
+import { audioMarkup, removeImage, saveAudio } from '../../kernel/storage.js';
 import { t } from '../../kernel/i18n.js';
 import { $ } from '../../kernel/dom.js';
-import { VOICE_PRESETS, audioExtension, encodeMonoWav, formatBytes, formatDuration, pickOpusMime } from './wav-encoder.js';
+import { VoiceCapture } from './voice-capture.js';
+import { VOICE_PRESETS, codecName, formatBytes, formatDuration, pickOpusMime } from './wav-encoder.js';
 
-// Standalone voice recording modal: Opus 32–48 kbps VBR Mono at 24 kHz,
-// plus optional parallel lossless WAV capture for dual raw + compressed workflows.
 export class VoiceRecorderModal {
   constructor() {
     this.dialog = $('voice-modal');
-    this.presetId = 'opus40';
-    this.editor = null;
-    this.recording = false;
-    this.stream = null;
-    this.audioCtx = null;
-    this.analyser = null;
-    this.processor = null;
-    this.zeroGain = null;
-    this.recorder = null;
-    this.opusChunks = [];
-    this.pcmChunks = [];
-    this.opusBlob = null;
-    this.rawWavBlob = null;
-    this.previewUrl = '';
-    this.timerId = 0;
-    this.meterRaf = 0;
-    this.startedAt = 0;
-    this.elapsedMs = 0;
-    this.bind();
-  }
-
-  get isOpen() { return Boolean(this.dialog?.open); }
-  get preset() { return VOICE_PRESETS.find(p => p.id === this.presetId) || VOICE_PRESETS[1]; }
-
-  bind() {
-    for (const btn of this.dialog.querySelectorAll('[data-voice-preset]')) {
-      btn.addEventListener('click', () => {
-        if (this.recording) return;
-        this.presetId = btn.dataset.voicePreset;
+    this.buttons = this.dialog.querySelectorAll('[data-voice-preset]');
+    this.toggle = $('voice-btn-toggle');
+    this.review = $('voice-review');
+    this.audio = $('voice-preview-audio');
+    for (const button of this.buttons) {
+      button.addEventListener('click', () => {
+        if (this.capture || this.result) return;
+        this.preset = VOICE_PRESETS.find(p => p.id === button.dataset.voicePreset);
         this.renderPreset();
       });
     }
-    $('voice-btn-toggle').addEventListener('click', () => {
-      if (this.recording) this.stopRecording();
-      else this.startRecording();
+    this.toggle.addEventListener('click', () => {
+      if (!this.capture) this.start();
+      else {
+        this.toggle.disabled = true;
+        this.capture.stop();
+      }
     });
-    $('voice-btn-insert-opus').addEventListener('click', () => {
-      if (this.opusBlob) this.insertBlob(this.opusBlob, `Opus ${this.preset.bps / 1000}k`);
-    });
-    $('voice-btn-insert-raw').addEventListener('click', () => {
-      if (this.rawWavBlob) this.insertBlob(this.rawWavBlob, 'WAV 24kHz');
-    });
+    $('voice-btn-insert-opus').addEventListener('click', () => this.insertBlob(this.result?.blob));
+    $('voice-btn-insert-raw').addEventListener('click', () => this.insertBlob(this.result?.wav));
     $('voice-btn-download-raw').addEventListener('click', () => this.downloadRaw());
-    $('voice-btn-retake').addEventListener('click', () => this.resetView());
+    $('voice-btn-retake').addEventListener('click', () => this.reset());
     $('voice-btn-close').addEventListener('click', () => this.cancel());
     this.dialog.addEventListener('click', e => { if (e.target === this.dialog) this.cancel(); });
-    this.dialog.addEventListener('close', () => this.cleanup());
+    this.dialog.addEventListener('close', () => { if (!this.isOpen) this.cleanup(); });
+    window.addEventListener('pagehide', () => { if (this.isOpen) this.cancel(); });
   }
+
+  get isOpen() { return this.dialog.open; }
 
   open(editor) {
     if (!editor?.node || this.isOpen) return;
+    window.mediaPlayer?.suspend(this);
+    editor.stopDictation();
+    editor.previewOutput.querySelectorAll('audio').forEach(audio => audio.pause());
     this.editor = editor;
-    this.resetView();
+    this.target = editor.node;
+    this.reset();
     this.dialog.showModal();
   }
 
-  renderPreset() {
+  renderPreset(mime = pickOpusMime()) {
     const preset = this.preset;
-    for (const btn of this.dialog.querySelectorAll('[data-voice-preset]')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.voicePreset === this.presetId));
-      btn.disabled = this.recording;
+    for (const button of this.buttons) {
+      button.setAttribute('aria-pressed', String(button.dataset.voicePreset === preset.id));
+      button.disabled = Boolean(this.capture || this.result);
     }
-    $('voice-spec').textContent = t(preset.mode === 'dual' ? 'voice.specDual' : 'voice.specOpus', { kbps: preset.bps / 1000 });
+    const codec = codecName(mime) || t('voice.native');
+    const spec = preset.mode === 'dual' ? 'voice.specDual' : 'voice.specOpus';
+    $('voice-spec').textContent = t(spec, { codec, kbps: preset.bps / 1000, size: preset.bps * 60 / 8000 });
   }
 
-  showError(msg) {
-    const el = $('voice-error');
-    el.textContent = msg;
-    el.classList.toggle('hidden', !msg);
+  showError(message) {
+    $('voice-error').textContent = message;
+    $('voice-error').classList.toggle('hidden', !message);
   }
 
-  resetView() {
-    this.releaseTracks();
-    this.revokePreview();
-    this.opusChunks = [];
-    this.pcmChunks = [];
-    this.opusBlob = null;
-    this.rawWavBlob = null;
-    this.elapsedMs = 0;
-    this.recording = false;
+  reset() {
+    this.release();
+    this.preset = VOICE_PRESETS[0];
     $('voice-timer').textContent = '00:00';
     $('voice-live-size').textContent = '';
     $('voice-meter-fill').style.transform = 'scaleX(0)';
-    $('voice-review').classList.add('hidden');
-    $('voice-btn-toggle').dataset.recording = 'false';
-    $('voice-btn-toggle').disabled = false;
+    this.review.classList.add('hidden');
+    this.toggle.dataset.recording = 'false';
+    this.toggle.disabled = this.toggle.hidden = false;
     $('voice-btn-toggle-label').textContent = t('voice.start');
     this.showError('');
     this.renderPreset();
   }
 
-  createAudioContext() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    for (const opts of [{ sampleRate: 24000 }, { sampleRate: 48000 }, undefined]) {
-      try { return opts ? new Ctx(opts) : new Ctx(); } catch { /* fallback */ }
-    }
-    return null;
-  }
-
-  createRecorder(stream, preset) {
-    const mimeType = pickOpusMime();
-    const attempts = [
-      { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: preset.bps, audioBitrateMode: 'variable' },
-      { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: preset.bps },
-      { ...(mimeType ? { mimeType } : {}) },
-      undefined
-    ];
-    for (const opts of attempts) {
-      try { return opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream); } catch { /* retry */ }
-    }
-    throw new Error(t('voice.unsupported'));
-  }
-
-  async startRecording() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      return this.showError(t('voice.unsupported'));
-    }
+  async start() {
+    if (this.capture || this.result) return;
+    this.toggle.disabled = true;
     this.showError('');
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          sampleRate: { ideal: 24000, max: 48000 },
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-    } catch {
-      return this.showError(t('voice.permDenied'));
-    }
-
-    const preset = this.preset;
-    this.stream = stream;
-    this.opusChunks = [];
-    this.pcmChunks = [];
-    this.opusBlob = null;
-    this.rawWavBlob = null;
-
-    try {
-      this.recorder = this.createRecorder(stream, preset);
-    } catch (err) {
-      this.releaseTracks();
-      return this.showError(err.message);
-    }
-
-    const ctx = this.audioCtx = this.createAudioContext();
-    if (ctx) {
-      const source = ctx.createMediaStreamSource(stream);
-      this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 256;
-      source.connect(this.analyser);
-      if (preset.mode === 'dual' && typeof ctx.createScriptProcessor === 'function') {
-        this.processor = ctx.createScriptProcessor(4096, 1, 1);
-        this.zeroGain = ctx.createGain();
-        this.zeroGain.gain.value = 0;
-        this.processor.onaudioprocess = e => {
-          if (this.recording) this.pcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-        };
-        source.connect(this.processor);
-        this.processor.connect(this.zeroGain);
-        this.zeroGain.connect(ctx.destination);
-      }
-      ctx.resume?.().catch(() => {});
-    }
-
-    let bytes = 0;
-    this.recorder.ondataavailable = e => {
-      if (e.data && e.data.size > 0) {
-        this.opusChunks.push(e.data);
-        bytes += e.data.size;
-        $('voice-live-size').textContent = formatBytes(bytes);
-      }
+    const fail = message => {
+      if (this.capture !== capture) return;
+      this.reset();
+      this.showError(message);
     };
-    this.recorder.onstop = () => this.finishCapture();
-    this.recorder.start(1000);
-    this.recording = true;
-    this.startedAt = performance.now();
-    $('voice-btn-toggle').dataset.recording = 'true';
-    $('voice-btn-toggle-label').textContent = t('voice.stop');
+    const capture = this.capture = new VoiceCapture(this.preset, {
+      start: mime => {
+        this.toggle.disabled = false;
+        this.toggle.dataset.recording = 'true';
+        $('voice-btn-toggle-label').textContent = t('voice.stop');
+        this.renderPreset(mime);
+      },
+      tick: (elapsed, level) => {
+        const time = formatDuration(elapsed);
+        if ($('voice-timer').textContent !== time) $('voice-timer').textContent = time;
+        $('voice-meter-fill').style.transform = `scaleX(${level.toFixed(3)})`;
+      },
+      size: bytes => { $('voice-live-size').textContent = formatBytes(bytes); },
+      done: result => this.finishCapture(result),
+      error: fail
+    });
     this.renderPreset();
-    this.timerId = setInterval(() => {
-      this.elapsedMs = performance.now() - this.startedAt;
-      $('voice-timer').textContent = formatDuration(this.elapsedMs);
-    }, 250);
-    this.pumpMeter();
+    try { await capture.start(); }
+    catch (err) { fail(err instanceof DOMException ? t('voice.failed') : err.message); }
   }
 
-  pumpMeter() {
-    if (!this.recording || !this.analyser) return;
-    const data = new Uint8Array(this.analyser.fftSize);
-    this.analyser.getByteTimeDomainData(data);
-    let sum = 0;
-    for (let i = 0; i < data.length; i++) {
-      const v = (data[i] - 128) / 128;
-      sum += v * v;
-    }
-    const level = Math.min(1, Math.sqrt(sum / data.length) * 3.2);
-    $('voice-meter-fill').style.transform = `scaleX(${level.toFixed(3)})`;
-    this.meterRaf = requestAnimationFrame(() => this.pumpMeter());
-  }
-
-  stopRecording() {
-    if (!this.recording) return;
-    this.recording = false;
-    this.elapsedMs = performance.now() - this.startedAt;
-    clearInterval(this.timerId);
-    cancelAnimationFrame(this.meterRaf);
+  finishCapture(result) {
+    this.capture = null;
+    this.result = result;
+    const { ms, blob, wav } = result;
+    const codec = codecName(blob.type) || t('voice.native');
+    this.previewUrl = URL.createObjectURL(blob);
+    this.audio.src = this.previewUrl;
+    this.toggle.dataset.recording = 'false';
+    this.toggle.hidden = true;
+    $('voice-timer').textContent = formatDuration(ms);
     $('voice-meter-fill').style.transform = 'scaleX(0)';
-    $('voice-btn-toggle').disabled = true;
-    $('voice-btn-toggle-label').textContent = t('voice.start');
-    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
-    else this.finishCapture();
+    $('voice-live-size').textContent = formatBytes(blob.size);
+    this.renderPreset(blob.type);
+    $('voice-btn-download-raw').classList.toggle('hidden', !wav);
+    $('voice-btn-insert-raw').classList.toggle('hidden', !wav);
+    $('voice-size-summary').textContent = wav ? t('voice.sizeDual', {
+      codec, opus: formatBytes(blob.size), raw: formatBytes(wav.size),
+      saved: Math.max(0, Math.round((1 - blob.size / wav.size) * 100))
+    }) : t('voice.sizeSingle', { ext: codec, opus: formatBytes(blob.size) });
+    this.review.classList.remove('hidden');
   }
 
-  finishCapture() {
-    const mime = this.recorder?.mimeType || this.opusChunks[0]?.type || 'audio/webm';
-    this.opusBlob = new Blob(this.opusChunks, { type: mime });
-    if (this.preset.mode === 'dual' && this.pcmChunks.length) {
-      this.rawWavBlob = encodeMonoWav(this.pcmChunks, this.audioCtx?.sampleRate || 24000, 24000);
-    }
-    this.releaseTracks();
-    this.revokePreview();
-    this.previewUrl = URL.createObjectURL(this.opusBlob);
-    $('voice-preview-audio').src = this.previewUrl;
-    $('voice-timer').textContent = formatDuration(this.elapsedMs);
-    $('voice-btn-toggle').dataset.recording = 'false';
-    $('voice-btn-toggle').disabled = false;
-    this.renderPreset();
-
-    const dual = Boolean(this.rawWavBlob);
-    $('voice-btn-download-raw').classList.toggle('hidden', !dual);
-    $('voice-btn-insert-raw').classList.toggle('hidden', !dual);
-    if (dual) {
-      const saved = this.rawWavBlob.size > 0
-        ? Math.max(0, Math.round((1 - this.opusBlob.size / this.rawWavBlob.size) * 100))
-        : 0;
-      $('voice-size-summary').textContent = t('voice.sizeDual', {
-        opus: formatBytes(this.opusBlob.size),
-        raw: formatBytes(this.rawWavBlob.size),
-        saved
-      });
-    } else {
-      $('voice-size-summary').textContent = t('voice.sizeSingle', {
-        opus: formatBytes(this.opusBlob.size),
-        ext: audioExtension(mime).toUpperCase()
-      });
-    }
-    $('voice-review').classList.remove('hidden');
-  }
-
-  async insertBlob(blob, codecLabel) {
-    const editor = this.editor;
-    const nodeId = editor?.activeNodeId;
-    if (!editor || !nodeId) return;
+  async insertBlob(blob) {
+    const { editor, target, result } = this;
+    if (!blob || this.saving || !target || editor?.node !== target) return;
+    this.saving = true;
     try {
       const key = await saveAudio(blob);
-      const node = editor.nodeManager.nodes.get(nodeId);
-      if (!node) return;
-      const base = node.content ?? '';
-      const sep = base && !base.endsWith('\n') ? '\n\n' : base ? '\n' : '';
-      const label = `${t('voice.defaultName')} · ${formatDuration(this.elapsedMs)} (${codecLabel})`;
-      const content = base + sep + audioMarkup(key, label) + '\n';
-      editor.nodeManager.updateNodeProperties(nodeId, { content });
-      if (editor.activeNodeId === nodeId) {
-        editor.textarea.value = content;
-        editor.updateDocStats();
-      }
+      if (!this.isOpen || result !== this.result || editor.node !== target) return removeImage(key);
+      const name = `${t('voice.defaultName')} · ${formatDuration(result.ms)} (${codecName(blob.type)})`;
+      const sep = !target.content ? '' : target.content.endsWith('\n') ? '\n' : '\n\n';
+      const content = (target.content ?? '') + sep + audioMarkup(key, name) + '\n';
+      editor.nodeManager.updateNodeProperties(target.id, { content });
+      editor.updateDocStats();
       editor.workspace.flush();
       editor.notify(t('voice.saved'));
-      this.dialog.close();
-      if (editor.activeNodeId === nodeId) {
-        editor.tab('note');
-        editor.setMode('preview');
-      }
+      this.cancel();
+      editor.tab('note', false);
+      editor.setMode('preview');
     } catch {
       this.showError(t('storage.writeError'));
-    }
+    } finally { this.saving = false; }
   }
 
   downloadRaw() {
-    if (!this.rawWavBlob) return;
+    if (!this.result?.wav) return;
     const stamp = new Date().toISOString().slice(0, 19).replaceAll(':', '-');
-    const url = URL.createObjectURL(this.rawWavBlob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = URL.createObjectURL(this.result.wav);
     a.download = `nodenote-voice-${stamp}.wav`;
-    document.body.append(a);
     a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
-  releaseTracks() {
-    clearInterval(this.timerId);
-    cancelAnimationFrame(this.meterRaf);
-    this.processor?.disconnect();
-    this.zeroGain?.disconnect();
-    this.processor = this.zeroGain = this.analyser = null;
-    this.stream?.getTracks().forEach(tr => tr.stop());
-    this.stream = null;
-    this.audioCtx?.close?.().catch(() => {});
-    this.audioCtx = null;
-    this.recorder = null;
-  }
-
-  revokePreview() {
-    const audio = $('voice-preview-audio');
-    if (audio) audio.removeAttribute('src');
-    if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = ''; }
+  release() {
+    this.capture?.dispose();
+    this.capture = this.result = null;
+    if (this.previewUrl) {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+      URL.revokeObjectURL(this.previewUrl);
+      this.previewUrl = '';
+    }
   }
 
   cancel() {
-    this.recording = false;
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      this.recorder.onstop = null;
-      try { this.recorder.stop(); } catch { /* ignore */ }
-    }
-    this.releaseTracks();
     if (this.isOpen) this.dialog.close();
+    this.cleanup();
   }
 
   cleanup() {
-    this.recording = false;
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      this.recorder.onstop = null;
-      try { this.recorder.stop(); } catch { /* ignore */ }
-    }
-    this.releaseTracks();
-    this.revokePreview();
-    this.opusBlob = this.rawWavBlob = null;
-    this.editor = null;
+    this.release();
+    this.target = this.editor = null;
+    window.mediaPlayer?.resume(this);
   }
 }

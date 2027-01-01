@@ -27,8 +27,8 @@ export class AuthModal {
       submitBtn.disabled = true;
       this.showError('');
       try {
-        if (this.mode === 'register') await this.sync.register(user, pass);
-        else await this.sync.login(user, pass);
+        const accepted = await this.sync[this.mode === 'register' ? 'register' : 'login'](user, pass);
+        if (accepted === false) return;
         $('auth-password').value = '';
         this.render();
         this.dialog.close();

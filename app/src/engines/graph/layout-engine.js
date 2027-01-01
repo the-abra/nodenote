@@ -72,43 +72,80 @@ export function layoutPositions(type, nodes, links, aspect) {
   return result;
 }
 
-// Local repulsion over a spatial grid, plus springs on real connections.
-// Only nearby cells interact, keeping layout work bounded on large maps.
+// Local repulsion over a zero-GC typed-array spatial hash, plus springs on
+// real connections. Only nearby cells interact, keeping layout bounded on large maps.
 function relax(positions, links) {
   const cell = 220;
-  const key = (x,y,z) => (x*16384+y)*16384+z;
+  const cellSq = cell * cell;
   const points = Array.from(positions.values());
   const n = points.length;
-  const passes = Math.min(56,Math.max(8,Math.ceil(18000/n)));
-  const edges = links.map(l => [positions.get(l.fromId), positions.get(l.toId)]);
-  for (let i=0; i<passes; i++) {
-    const grid = new Map();
-    const decay = 1-i/passes;
-    for (const p of points) {
-      const x = Math.floor(p.x/cell), y = Math.floor(p.y/cell), z = Math.floor(p.z/cell);
-      for (let a=-1; a<=1; a++) for (let b=-1; b<=1; b++) for (let c=-1; c<=1; c++) {
-        const nearby = grid.get(key(x+a,y+b,z+c));
-        if (!nearby) continue;
-        for (const q of nearby) {
-          const dx=p.x-q.x,dy=p.y-q.y,dz=p.z-q.z;
-          const distance = Math.hypot(dx,dy,dz);
-          if (distance > cell) continue;
-          const f = (cell-distance)/Math.max(1,distance)*.18*decay;
-          p.x += dx*f; p.y += dy*f; p.z += dz*f;
-          q.x -= dx*f; q.y -= dy*f; q.z -= dz*f;
+  const idIndex = new Map();
+  let idx = 0;
+  const px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n);
+  for (const [id, pt] of positions) {
+    idIndex.set(id, idx);
+    px[idx] = pt.x; py[idx] = pt.y; pz[idx] = pt.z;
+    idx++;
+  }
+  const edgeCount = links.length;
+  const edgeA = new Int32Array(edgeCount), edgeB = new Int32Array(edgeCount);
+  for (let e = 0; e < edgeCount; e++) {
+    edgeA[e] = idIndex.get(links[e].fromId);
+    edgeB[e] = idIndex.get(links[e].toId);
+  }
+  let tableSize = 64;
+  while (tableSize < n * 4) tableSize <<= 1;
+  const mask = tableSize - 1;
+  const head = new Int32Array(tableSize);
+  const next = new Int32Array(n);
+  const cellX = new Int32Array(n), cellY = new Int32Array(n), cellZ = new Int32Array(n);
+  const passes = Math.min(56, Math.max(8, Math.ceil(18000 / n)));
+  for (let i = 0; i < passes; i++) {
+    head.fill(-1);
+    const decay = 1 - i / passes;
+    for (let p = 0; p < n; p++) {
+      const ppx = px[p], ppy = py[p], ppz = pz[p];
+      const x = Math.floor(ppx / cell), y = Math.floor(ppy / cell), z = Math.floor(ppz / cell);
+      for (let a = -1; a <= 1; a++) {
+        const cx = x + a;
+        const hx = Math.imul(cx, 73856093);
+        for (let b = -1; b <= 1; b++) {
+          const cy = y + b;
+          const hxy = hx ^ Math.imul(cy, 19349663);
+          for (let c = -1; c <= 1; c++) {
+            const cz = z + c;
+            const h = (hxy ^ Math.imul(cz, 83492791)) & mask;
+            for (let q = head[h]; q !== -1; q = next[q]) {
+              if (cellX[q] !== cx || cellY[q] !== cy || cellZ[q] !== cz) continue;
+              const dx = px[p] - px[q], dy = py[p] - py[q], dz = pz[p] - pz[q];
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 > cellSq) continue;
+              const dist = Math.sqrt(d2);
+              const f = (cell - dist) / (dist > 1 ? dist : 1) * .18 * decay;
+              const fx = dx * f, fy = dy * f, fz = dz * f;
+              px[p] += fx; py[p] += fy; pz[p] += fz;
+              px[q] -= fx; py[q] -= fy; pz[q] -= fz;
+            }
+          }
         }
       }
-      const k = key(x,y,z);
-      if (!grid.has(k)) grid.set(k,[]);
-      grid.get(k).push(p);
+      const h0 = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+      cellX[p] = x; cellY[p] = y; cellZ[p] = z;
+      next[p] = head[h0];
+      head[h0] = p;
     }
-    for (const [p,q] of edges) {
-      const dx=p.x-q.x,dy=p.y-q.y,dz=p.z-q.z;
-      const dist = Math.hypot(dx,dy,dz);
-      const f = (dist-158)/Math.max(1,dist)*.065*decay;
-      p.x -= dx*f; p.y -= dy*f; p.z -= dz*f;
-      q.x += dx*f; q.y += dy*f; q.z += dz*f;
+    for (let e = 0; e < edgeCount; e++) {
+      const p = edgeA[e], q = edgeB[e];
+      const dx = px[p] - px[q], dy = py[p] - py[q], dz = pz[p] - pz[q];
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const f = (dist - 158) / (dist > 1 ? dist : 1) * .065 * decay;
+      const fx = dx * f, fy = dy * f, fz = dz * f;
+      px[p] -= fx; py[p] -= fy; pz[p] -= fz;
+      px[q] += fx; py[q] += fy; pz[q] += fz;
     }
+  }
+  for (let i = 0; i < n; i++) {
+    points[i].x = px[i]; points[i].y = py[i]; points[i].z = pz[i];
   }
 }
 

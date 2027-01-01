@@ -1,23 +1,18 @@
 import { getLang, t } from '../../kernel/i18n.js';
-import { keys, read, write } from '../../kernel/workspace.js';
-import { mergeGraphs, sanitizeGraphForSync } from '../../kernel/graph-schema.js';
-import {
-  clearSessionKeys, decryptJson, decryptPrivateJwk, deriveAuthSecret,
-  deriveMasterKey, encryptJson, encryptPrivateJwk, generateUserKeyPair,
-  importPrivateJwk, loadSessionKeys, randomSalt, storeSessionKeys
-} from '../../kernel/crypto.js';
+import { loadSessionKeys } from '../../kernel/crypto.js';
+import { read, write } from '../../kernel/workspace.js';
+import { syncBatch } from './sync-batch.js';
+import { emptyMeta, login, register, unlock, logout } from './account-engine.js';
 import { SyncClient } from './sync-client.js';
 import { SyncDebugger } from './sync-debugger.js';
 import { consumeSessionRefreshFlag, hideChallengeBanner, showChallengeBanner } from './session-guard.js';
-import { applyIncomingSharedNotes, buildDirtySharedUpdates, shareNodeWithUser, unshareNodeUser } from './share-engine.js';
+import { shareNodeWithUser, unshareNodeUser } from './share-engine.js';
 
 export const SYNC_DEBOUNCE_MS = 3 * 60 * 1000; // 3-minute batch window for free-tier backend
 const SESSION_KEY = 'nodenote.sync.session';
 const META_KEY = 'nodenote.sync.meta';
-const USERNAME_RE = /^[a-z0-9_.-]{3,32}$/;
 
 const readJson = (k, fallback = null) => { try { const r = read(k); return r ? JSON.parse(r) : fallback; } catch { return fallback; } };
-const emptyMeta = () => ({ vaultVersion: 0, lastSyncAt: 0, dirty: false, dirtyAt: 0, nextSyncAt: 0, dirtySharedIds: [], sharedCache: {} });
 
 export class SyncEngine {
   constructor(workspace, nodeManager, notify, ask, onStatusChange) {
@@ -33,6 +28,7 @@ export class SyncEngine {
     this.masterKey = null;
     this.privateKey = null;
     this.sharedKeys = new Map();
+    this.revision = 0;
     this.syncing = false;
     this.lastError = '';
     this.lastErrorCode = '';
@@ -49,7 +45,7 @@ export class SyncEngine {
     window.addEventListener('offline', () => { this.debugger.record('network_offline'); this.emitStatus(); });
     window.addEventListener('pagehide', () => this.persistMeta());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) clearInterval(this.tickTimer);
+      if (document.hidden) { clearInterval(this.tickTimer); if (this.meta.dirty) this.persistMeta(); }
       else if (this.isLoggedIn && this.meta.dirty) { this.emitStatus(); this.startTickTimer(); }
     });
   }
@@ -73,7 +69,14 @@ export class SyncEngine {
     }
   }
 
-  persistMeta() { write(META_KEY, JSON.stringify(this.meta)); }
+  persistMeta() {
+    // Drop redundant plaintext copies from pre-media-sync clients.
+    const sharedCache = Object.fromEntries(Object.entries(this.meta.sharedCache).map(([id, entry]) => {
+      const { version, owner, members, wrappedKey } = entry;
+      return [id, { version, owner, members, wrappedKey }];
+    }));
+    write(META_KEY, JSON.stringify({ ...this.meta, sharedCache }));
+  }
   persistSession() {
     if (this.session) write(SESSION_KEY, JSON.stringify(this.session));
     else try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
@@ -136,146 +139,52 @@ export class SyncEngine {
     this.startTickTimer();
   }
 
-  markDirty(sharedId = null) {
+  markDirty(sharedId = null, typing = false) {
     if (!this.isLoggedIn) return;
+    this.revision++;
     this.meta.dirty = true;
+    this.meta.pullOnly = false;
     this.meta.dirtyAt = Date.now();
     if (sharedId && !this.meta.dirtySharedIds.includes(sharedId)) this.meta.dirtySharedIds.push(sharedId);
-    this.clearError();
-    this.scheduleTimer(SYNC_DEBOUNCE_MS);
+    if (this.lastError) this.clearError();
+    clearTimeout(this.debounceTimer);
+    if (!typing) return this.scheduleTimer();
+    // Avoid serializing the media/keys inventory and rebuilding the header
+    // for every keypress. Keep the deadline relative to the last edit.
+    this.meta.nextSyncAt = this.meta.dirtyAt + SYNC_DEBOUNCE_MS;
+    this.debounceTimer = setTimeout(() => this.scheduleTimer(
+      Math.max(0, this.meta.nextSyncAt - Date.now())
+    ), 260);
   }
 
-  validateCreds(username, password) {
-    const clean = String(username ?? '').trim().toLowerCase();
-    if (!USERNAME_RE.test(clean)) throw new Error(t('sync.errInvalidUsername'));
-    if (String(password ?? '').length < 4) throw new Error(t('sync.errShortPassword'));
-    return clean;
-  }
-
-  localPersonalGraph() {
-    if (this.workspace.space === 'personal') { this.workspace.flush(); return this.workspace.current(); }
-    return readJson(keys.personal, { nodes: [], connections: [], framed: false });
-  }
-
-  async register(usernameInput, password) {
-    const username = this.validateCreds(usernameInput, password);
-    const encSalt = randomSalt(16);
-    const authSecret = await deriveAuthSecret(password, username);
-    const masterKey = await deriveMasterKey(password, encSalt);
-    const pair = await generateUserKeyPair();
-    const encPriv = await encryptPrivateJwk(masterKey, pair.privateJwk);
-    const local = this.localPersonalGraph();
-    const syncLocal = local.nodes?.length > 0
-      ? await this.ask(t('sync.guestMergeTitle'), t('sync.guestMergeBody', { count: local.nodes.length, user: username }), t('sync.guestMergeYes'), false, t('sync.guestMergeNo'))
-      : false;
-    const res = await this.client.post('register', {
-      username, auth_secret: authSecret, enc_salt: encSalt, public_key: pair.publicJwk, encrypted_private_key: encPriv
-    });
-    this.session = { token: res.token, userId: res.user.id, username: res.user.username, encSalt, publicKey: pair.publicJwk, encryptedPrivateKey: encPriv };
-    this.masterKey = masterKey;
-    this.privateKey = await importPrivateJwk(pair.privateJwk, false);
-    this.sharedKeys.clear();
-    this.meta = { ...emptyMeta(), dirty: syncLocal, dirtyAt: syncLocal ? Date.now() : 0 };
-    this.persistSession(); this.persistMeta();
-    await storeSessionKeys(this.masterKey, this.privateKey);
-    if (!syncLocal && this.workspace.space === 'personal') this.workspace.replace({ nodes: [], connections: [], framed: false }, true);
-    this.clearError(); this.notify(t('sync.registered')); this.emitStatus();
-    if (syncLocal) await this.syncNow({ silent: true, mergeLocal: local });
-  }
-
-  async login(usernameInput, password) {
-    const username = this.validateCreds(usernameInput, password);
-    const local = this.localPersonalGraph();
-    const { enc_salt: encSalt } = await this.client.post('salt', { username });
-    const authSecret = await deriveAuthSecret(password, username);
-    const masterKey = await deriveMasterKey(password, encSalt);
-    const res = await this.client.post('login', { username, auth_secret: authSecret });
-    let privateKey;
-    try { privateKey = await decryptPrivateJwk(masterKey, res.user.encrypted_private_key); }
-    catch { throw new Error(t('sync.errWrongPassword')); }
-    const mergeGuest = local.nodes?.length > 0 && !this.session
-      ? await this.ask(t('sync.guestMergeTitle'), t('sync.guestMergeBody', { count: local.nodes.length, user: res.user.username }), t('sync.guestMergeYes'), false, t('sync.guestMergeNo'))
-      : false;
-    this.session = { token: res.token, userId: res.user.id, username: res.user.username, encSalt, publicKey: res.user.public_key, encryptedPrivateKey: res.user.encrypted_private_key };
-    this.masterKey = masterKey; this.privateKey = privateKey; this.sharedKeys.clear();
-    this.meta = { ...emptyMeta(), dirty: mergeGuest, dirtyAt: mergeGuest ? Date.now() : 0 };
-    this.persistSession(); this.persistMeta();
-    await storeSessionKeys(this.masterKey, this.privateKey);
-    this.clearError(); this.notify(t('sync.loggedIn')); this.emitStatus();
-    await this.syncNow({ silent: true, mergeLocal: mergeGuest ? local : null, replaceIfDeclined: local.nodes?.length > 0 && !mergeGuest });
-  }
-
-  async unlock(password) {
-    if (!this.session) return false;
-    const masterKey = await deriveMasterKey(password, this.session.encSalt);
-    const privateKey = await decryptPrivateJwk(masterKey, this.session.encryptedPrivateKey).catch(() => { throw new Error(t('sync.errWrongPassword')); });
-    this.masterKey = masterKey; this.privateKey = privateKey;
-    await storeSessionKeys(masterKey, privateKey);
-    this.emitStatus();
-    if (navigator.onLine) await this.syncNow({ silent: true });
-    return true;
-  }
-
-  async logout() {
-    clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
-    if (this.hasBackend && this.session?.token && navigator.onLine) {
-      try { await this.client.post('logout', {}, this.session.token); } catch { /* ignore */ }
-    }
-    this.session = this.masterKey = this.privateKey = null;
-    this.sharedKeys.clear(); this.clearError();
-    this.meta = emptyMeta();
-    this.persistSession(); this.persistMeta();
-    await clearSessionKeys();
-    this.notify(t('sync.loggedOut')); this.emitStatus();
-  }
+  register(username, password) { return register(this, username, password); }
+  login(username, password) { return login(this, username, password); }
+  unlock(password) { return unlock(this, password); }
+  logout() { return logout(this); }
 
   async syncNow({ silent = false, mergeLocal = null, replaceIfDeclined = false, retryCount = 0 } = {}) {
     if (!this.isLoggedIn || !this.isUnlocked || !this.hasBackend || this.syncing || !navigator.onLine) return false;
     clearTimeout(this.debounceTimer); clearInterval(this.tickTimer);
     this.syncing = true; this.clearError(); this.emitStatus();
     try {
-      const current = mergeLocal ?? this.localPersonalGraph();
-      const push = this.meta.dirty || Boolean(mergeLocal);
-      const vault = push
-        ? { base_version: this.meta.vaultVersion || 0, payload: await encryptJson(this.masterKey, sanitizeGraphForSync(current)) }
-        : { base_version: this.meta.vaultVersion || 0 };
-      const sharedUpdates = await buildDirtySharedUpdates(this, current);
-      const knownSharedVersions = Object.fromEntries(
-        Object.entries(this.meta.sharedCache || {}).map(([id, v]) => [id, Number(v?.version || 0)])
-      );
-      const res = await this.client.post('sync', {
-        vault,
-        shared_updates: sharedUpdates,
-        known_vault_version: this.meta.vaultVersion || 0,
-        known_shared_versions: knownSharedVersions
-      }, this.session.token);
-
-      let merged = null;
-      if (res.vault?.payload) {
-        const serverData = await decryptJson(this.masterKey, res.vault.payload);
-        merged = replaceIfDeclined ? serverData : (res.vault.conflict || push ? mergeGraphs(current, serverData) : serverData);
-        this.meta.vaultVersion = Number(res.vault.version ?? this.meta.vaultVersion);
-      } else if (typeof res.vault?.version === 'number') this.meta.vaultVersion = res.vault.version;
-
-      const targetGraph = merged ? { ...merged } : sanitizeGraphForSync(current);
-      const sharedUpdated = await applyIncomingSharedNotes(this, Array.isArray(res.shared_notes) ? res.shared_notes : [], targetGraph);
-      if (merged || sharedUpdated > 0) {
-        write(keys.personal, JSON.stringify(targetGraph));
-        if (this.workspace.space === 'personal') this.workspace.replace(targetGraph, true);
-      }
-      const conflict = Boolean(res.vault?.conflict);
-      this.meta = { ...this.meta, dirty: conflict, dirtySharedIds: [], nextSyncAt: 0, lastSyncAt: Date.now() };
-      this.persistMeta();
-      if (conflict) {
-        if (retryCount < 1) this.scheduleTimer(1200, retryCount + 1);
-        else this.scheduleTimer(SYNC_DEBOUNCE_MS, retryCount);
-      }
-      if (!silent || sharedUpdated > 0) {
-        this.notify(sharedUpdated > 0 ? t('sync.sharedUpdated', { count: sharedUpdated }) : t('sync.done'));
+      const batch = await syncBatch(this, { mergeLocal, replaceIfDeclined });
+      if (!batch) return false;
+      if (batch.conflict && retryCount < 1) this.scheduleTimer(1200, retryCount + 1);
+      else if (this.meta.dirty) this.scheduleTimer(SYNC_DEBOUNCE_MS, retryCount);
+      if (batch.missing) this.notify(t('sync.missingMedia', { count: batch.missing }));
+      else if (!silent || batch.updated > 0) {
+        if (batch.updated) this.notify(t('sync.sharedUpdated', { count: batch.updated }));
+        else this.notify(t(this.meta.dirty ? 'sync.moreMedia' : 'sync.done'));
       }
       return true;
     } catch (err) {
       this.recordError(err);
+      if (this.isLoggedIn) {
+        if (!this.meta.dirty) this.meta.pullOnly = true;
+        this.meta.dirty = true;
+        this.persistMeta();
+        if (err.code !== 'session_challenge' && retryCount < 2) this.scheduleTimer(SYNC_DEBOUNCE_MS, retryCount + 1);
+      }
       if (!silent) this.notify(this.lastError);
       return false;
     } finally {

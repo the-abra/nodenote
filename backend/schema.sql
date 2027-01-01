@@ -60,3 +60,26 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   attempts INT UNSIGNED NOT NULL DEFAULT 1,
   window_start INT UNSIGNED NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Attachments are opaque, independently authenticated chunks. Keys and MIME
+-- types stay inside the clients. Reimporting this schema upgrades older sites.
+CREATE TABLE IF NOT EXISTS vault_media (
+  user_id BIGINT UNSIGNED NOT NULL,
+  media_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  part_index SMALLINT UNSIGNED NOT NULL,
+  part_count SMALLINT UNSIGNED NOT NULL,
+  iv BINARY(12) NOT NULL,
+  ciphertext MEDIUMBLOB NOT NULL,
+  PRIMARY KEY (user_id, media_id, part_index),
+  CONSTRAINT fk_media_vault FOREIGN KEY (user_id) REFERENCES vaults(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS shared_media (
+  shared_note_id VARCHAR(64) NOT NULL,
+  media_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  part_index SMALLINT UNSIGNED NOT NULL,
+  part_count SMALLINT UNSIGNED NOT NULL,
+  iv BINARY(12) NOT NULL,
+  ciphertext MEDIUMBLOB NOT NULL,
+  PRIMARY KEY (shared_note_id, media_id, part_index),
+  CONSTRAINT fk_media_note FOREIGN KEY (shared_note_id) REFERENCES shared_notes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

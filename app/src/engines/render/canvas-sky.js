@@ -14,7 +14,7 @@ export class CanvasSky {
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', {alpha:false});
     const rand = randomSequence(2571);
-    this.stars = new Float32Array(18000 * 4);
+    this.stars = new Float32Array(3600 * 4);
     for (let i=0; i<this.stars.length; i+=4) {
       const a = rand()*tau, z = rand()*2-1, r = Math.sqrt(1-z*z);
       this.stars.set([Math.cos(a)*r,Math.sin(a)*r,z,rand()],i);
@@ -47,7 +47,7 @@ export class CanvasSky {
         this.rotation = null;
         this.invalidate();
       };
-      image.src = skySources[id];
+      image.src = id === 'milky' ? skySources.milky2k : skySources[id];
     }
   }
 

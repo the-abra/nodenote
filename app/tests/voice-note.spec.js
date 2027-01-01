@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { expectObjectMedia, inspectMedia } from './media-helpers.js';
 import { readFile } from 'node:fs/promises';
 import { downsampleMono, encodeMonoWav, formatBytes } from '../src/engines/audio/wav-encoder.js';
 
@@ -41,7 +42,7 @@ test('encodeMonoWav writes valid mono 16-bit PCM WAV and downsamples 96 kHz to 2
   expect(formatBytes(1536)).toBe('1.5 KB');
 });
 
-test('dual HQ+Opus voice recording inserts audio player, survives reload and JSON backup', async ({ page }) => {
+async function fakeMicrophone(page) {
   await page.addInitScript(() => {
     const FakeMediaDevices = {
       async getUserMedia() {
@@ -65,6 +66,10 @@ test('dual HQ+Opus voice recording inserts audio player, survives reload and JSO
     };
     Object.defineProperty(navigator, 'mediaDevices', { value: FakeMediaDevices, configurable: true });
   });
+}
+
+test('dual HQ+Opus voice recording inserts audio player, survives reload and JSON backup', async ({ page }) => {
+  await fakeMicrophone(page);
 
   await open(page);
   await page.click('[data-id=atlas]');
@@ -88,7 +93,7 @@ test('dual HQ+Opus voice recording inserts audio player, survives reload and JSO
 
   const card = page.locator('#markdown-preview-output .md-audio-card');
   await expect(card).toBeVisible();
-  await expect(card.locator('audio')).toHaveAttribute('src', /^data:audio\//);
+  await expectObjectMedia(card.locator('audio'), /^audio\//);
 
   // Interacting with audio card must not switch to edit mode.
   await card.dblclick();
@@ -107,7 +112,7 @@ test('dual HQ+Opus voice recording inserts audio player, survives reload and JSO
 
   await page.reload();
   await page.click('[data-id=atlas]');
-  await expect(page.locator('#markdown-preview-output .md-audio-card audio')).toHaveAttribute('src', /^data:audio\//);
+  await expectObjectMedia(page.locator('#markdown-preview-output .md-audio-card audio'), /^audio\//);
 
   // Verify zero horizontal overflow on mobile viewport.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -118,4 +123,95 @@ test('dual HQ+Opus voice recording inserts audio player, survives reload and JSO
     return dlg.scrollWidth > dlg.clientWidth + 1;
   });
   expect(overflow).toBe(false);
+});
+test('compact audio is reset, seekable, released on edit and deleted on autosave', async ({ page }) => {
+  await fakeMicrophone(page);
+  await open(page);
+  await page.click('[data-id=atlas]');
+  await page.click('#btn-voice-record');
+  const preset = page.locator('[data-voice-preset="opus12"]');
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
+  await page.click('[data-voice-preset="dual"]');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-voice-record');
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#voice-btn-toggle');
+  await expect(page.locator('#voice-btn-toggle')).toHaveAttribute('data-recording', 'true');
+  await page.waitForTimeout(2300);
+  await page.click('#voice-btn-toggle');
+  await expect(page.locator('#voice-review')).toBeVisible();
+  await expect(page.locator('#voice-btn-insert-raw')).toBeHidden();
+  await page.click('#voice-btn-insert-opus');
+  const card = page.locator('.md-audio-card');
+  await expectObjectMedia(card.locator('audio'), /^audio\/(webm|ogg|mp4)/);
+  const key = await card.getAttribute('data-audio-key');
+  const src = await card.locator('audio').getAttribute('src');
+  expect((await inspectMedia(page, key)).idb).toBe(true);
+  await card.scrollIntoViewIfNeeded();
+  await expect(card.locator('input')).toBeEnabled();
+  await expect(card.locator('.total')).toHaveText(/00:0[12]/);
+  await card.locator('.note-play').click();
+  await expect.poll(() => card.locator('audio').evaluate(audio => audio.currentTime)).toBeGreaterThan(.1);
+  await card.locator('.note-play').click();
+  await card.locator('.note-rate').click();
+  expect(await card.locator('audio').evaluate(audio => audio.playbackRate)).toBe(1.25);
+  await card.locator('input').press('End');
+  await expect.poll(() => card.locator('audio').evaluate(audio => audio.currentTime)).toBeGreaterThan(1.5);
+  await card.locator('.note-rewind').click();
+  await expect.poll(() => card.locator('audio').evaluate(audio => audio.currentTime)).toBeLessThan(.1);
+  await page.click('#btn-toggle-edit');
+  await expect(card).toHaveCount(0);
+  expect(await page.evaluate(url => fetch(url).then(() => true, () => false), src)).toBe(false);
+  await page.fill('#markdown-textarea', 'Metin duruyor.');
+  await expect.poll(() => inspectMedia(page, key)).toEqual({ idb: false, local: false });
+  await expect(page.locator('#markdown-modal')).toHaveAttribute('data-mode', 'edit');
+  await page.reload();
+  await page.click('[data-id=atlas]');
+  await expect(page.locator('#markdown-preview-output')).toHaveText('Metin duruyor.');
+  await expect(card).toHaveCount(0);
+});
+
+test('permission resolving after closing the recorder immediately releases the stream', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.trackStopped = false;
+    Object.defineProperty(navigator, 'mediaDevices', { value: {
+      getUserMedia: () => new Promise(resolve => {
+        window.grant = () => resolve({ getTracks: () => [{ stop: () => { window.trackStopped = true; } }] });
+      })
+    } });
+  });
+  await open(page);
+  await page.click('[data-id=atlas]');
+  await page.click('#btn-voice-record');
+  await page.click('#voice-btn-toggle');
+  await expect(page.locator('#voice-btn-toggle')).toBeDisabled();
+  await page.click('#voice-btn-close');
+  await page.evaluate(() => window.grant());
+  await expect.poll(() => page.evaluate(() => window.trackStopped)).toBe(true);
+  await expect(page.locator('.md-audio-card')).toHaveCount(0);
+});
+
+test('WebCodecs records playable mono Ogg Opus when MediaRecorder has no Opus support', async ({ page }) => {
+  await fakeMicrophone(page);
+  await page.addInitScript(() => Object.defineProperty(window, 'MediaRecorder', { value: undefined }));
+  await open(page);
+  test.skip(!await page.evaluate(() => Boolean(window.AudioEncoder && window.AudioWorkletNode)), 'WebCodecs unavailable');
+  await page.click('[data-id=atlas]');
+  await page.click('#btn-voice-record');
+  await page.click('#voice-btn-toggle');
+  await expect(page.locator('#voice-btn-toggle')).toHaveAttribute('data-recording', 'true');
+  await page.waitForTimeout(1350);
+  await page.click('#voice-btn-toggle');
+  await page.click('#voice-btn-insert-opus');
+  const card = page.locator('.md-audio-card');
+  await expectObjectMedia(card.locator('audio'), /^audio\/ogg/);
+  const info = await card.locator('audio').evaluate(async audio => {
+    const bytes = new Uint8Array(await (await fetch(audio.src)).arrayBuffer());
+    return { signature: new TextDecoder().decode(bytes.subarray(28, 36)), channels: bytes[37], size: bytes.length };
+  });
+  expect(info.signature).toBe('OpusHead');
+  expect(info.channels).toBe(1);
+  expect(info.size).toBeLessThan(10000);
+  await card.locator('.note-play').click();
+  await expect.poll(() => card.locator('audio').evaluate(audio => audio.currentTime)).toBeGreaterThan(.1);
 });

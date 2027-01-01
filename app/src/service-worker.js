@@ -3,11 +3,49 @@
 // Unchanged hashed assets are copied from prior caches on update (zero re-download).
 // Guards against caching InfinityFree HTML __test cookie challenge pages over assets.
 const PREFIX = 'nodenote:' + self.registration.scope + ':';
-const CACHE = PREFIX + REVISION;
+// Precache only the panorama this device actually draws.
+const compact = new URL(self.location.href).searchParams.get('sky') === '2k';
+const CACHE = PREFIX + REVISION + (compact ? ':2k' : ':4k');
+const MEDIA_CACHE = PREFIX + 'media-v1';
 const HASHED_RE = /\/assets\/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2|webp|png|svg)$/;
 const isRuntimeAsset = pathname => /\/assets\/[^/]+\.webp$/i.test(pathname);
+const isAmbientAsset = pathname => /\/(?:ambient\.webm|ambient-cover\.webp)$/i.test(pathname);
 const here = path => new URL(path, self.registration.scope).href;
-const files = new Set(FILES.map(here));
+const skipSky = compact ? 'milky-way-4k' : 'milky-way-2k';
+const files = new Set(FILES.filter(path => !path.includes(skipSky)).map(here));
+
+async function serveCachedMedia(request, cached) {
+  const range = request.headers.get('range');
+  if (!range) return cached;
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
+  const buf = await cached.arrayBuffer();
+  const total = buf.byteLength;
+  if (!m || total === 0) return cached;
+  let start, end;
+  if (m[1] === '' && m[2] !== '') {
+    const len = Number(m[2]);
+    start = Math.max(0, total - len);
+    end = total - 1;
+  } else {
+    start = m[1] ? Number(m[1]) : 0;
+    end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+  }
+  if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
+  }
+  const chunk = buf.slice(start, end + 1);
+  const fallbackType = /\.webm$/i.test(request.url) ? 'audio/webm' : 'image/webp';
+  return new Response(chunk, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: {
+      'Content-Type': cached.headers.get('content-type') || fallbackType,
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Content-Length': String(chunk.byteLength)
+    }
+  });
+}
 
 async function isValidAssetResponse(key, response) {
   if (!response || !response.ok) return false;
@@ -50,7 +88,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     for (const name of await caches.keys()) {
-      if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name);
+      if (name.startsWith(PREFIX) && name !== CACHE && name !== MEDIA_CACHE) await caches.delete(name);
     }
     await self.clients.claim();
   })());
@@ -65,6 +103,24 @@ self.addEventListener('fetch', event => {
   const isSessionCheck = url.searchParams.has('session_check');
   url.search = '';
   const key = url.href === here('./') ? here('index.html') : url.href;
+  if (isAmbientAsset(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(MEDIA_CACHE);
+      let cached = await cache.match(key);
+      if (!cached) {
+        try {
+          const full = await fetch(key, { credentials: 'same-origin' });
+          if (!await isValidAssetResponse(key, full)) return full;
+          await cache.put(key, full.clone());
+          cached = full;
+        } catch {
+          return Response.error();
+        }
+      }
+      return serveCachedMedia(request, cached);
+    })());
+    return;
+  }
   if (!files.has(key) && !isRuntimeAsset(url.pathname)) return;
 
   event.respondWith((async () => {

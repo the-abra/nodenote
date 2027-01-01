@@ -114,6 +114,7 @@
     <h2 data-i18n="menu.workspace">Workspace</h2>
     <button class="row mobile-only" data-action="search"><i data-icon="search"></i><span data-i18n="app.searchOpen">Search notes</span></button>
     <button class="row mobile-only" data-panel="space-panel"><i data-icon="globe"></i><span data-i18n="space.heading">Universes</span><i data-icon="right"></i></button>
+    <button class="row mobile-only" data-panel="media-panel"><i data-icon="volume"></i><span data-i18n="app.musicSettings"></span><i data-icon="right"></i></button>
     <button class="row mobile-only" data-panel="layout-panel"><i data-icon="orbit"></i><span data-i18n="app.dockLayout">Layout</span><i data-icon="right"></i></button>
     <button class="row" data-action="account"><i data-icon="cloud"></i><span data-i18n="menu.account">Account &amp; sync</span></button>
     <div class="lang-row"><span data-i18n="menu.language">Language</span><div class="segments"><button data-lang="tr">TR</button><button data-lang="en">EN</button></div></div>
@@ -158,6 +159,7 @@
     <label class="row"><span data-i18n="view.links">Links</span><input type="checkbox" role="switch" data-pref="links" checked></label>
     <label class="row"><span data-i18n="view.radar">Minimap</span><input type="checkbox" role="switch" data-pref="radar" checked></label>
     <label class="row"><span data-i18n="view.motion">Motion</span><input type="checkbox" role="switch" data-pref="motion" checked></label>
+    <label class="row"><span data-i18n="view.pauseIdle"></span><input type="checkbox" role="switch" data-pref="pauseIdle" checked></label>
     <label class="row"><span data-i18n="view.spin">Auto-rotate</span><input type="checkbox" role="switch" data-pref="spin"></label>
     <button class="row" data-action="focusMode"><i data-icon="eye"></i><span data-i18n="menu.focusMode">Focus mode</span><kbd>H</kbd></button>
   </section>
@@ -169,7 +171,8 @@
   </aside>
 
   <section class="panel hidden" id="media-panel" data-i18n-aria-label="app.musicSettings">
-    <video id="media-player-video" data-src="./偽リノ城塞.mp4" loop playsinline preload="none"></video>
+    <audio id="ambient-audio" data-src="./ambient.webm" loop preload="none" hidden></audio>
+    <img id="media-player-cover" src="./ambient-cover.webp" alt="Fortress of Lies" height="244" loading="lazy" decoding="async">
     <div class="media-track">
       <button class="play-button" id="media-play-alt" data-i18n-aria-label="app.play"><i data-icon="play"></i></button>
       <span>Fortress of Lies<small lang="ja">偽リノ城塞</small></span>
@@ -202,7 +205,7 @@
       <span class="note-dot"></span>
       <span id="shared-node-badge" class="shared-pill hidden" data-i18n="note.sharedBadge">Shared</span>
       <span id="auto-save-badge" aria-live="polite" data-i18n="editor.saved">Saved</span>
-      <button class="icon-btn" id="btn-voice-record" data-i18n-title="voice.recordTitle" data-i18n-aria-label="voice.recordTitle"><i data-icon="audio"></i></button>
+      <button class="icon-btn" id="btn-voice-record" data-i18n-title="voice.recordTitle" data-i18n-aria-label="voice.recordTitle"><i data-icon="mic"></i><span data-i18n="voice.record"></span></button>
       <button class="icon-btn" id="btn-toggle-edit" data-i18n-title="editor.editMode" data-i18n-aria-label="editor.editMode" aria-pressed="false"><i data-icon="pen"></i></button>
       <button class="icon-btn" id="btn-bookmark-node" data-i18n-aria-label="ctx.bookmark" data-i18n-title="ctx.bookmark" aria-pressed="false"><i data-icon="bookmark"></i></button>
       <button class="icon-btn" id="btn-close-modal" data-i18n-aria-label="editor.close" data-i18n-title="editor.closeTitle"><i data-icon="close"></i></button>
@@ -220,6 +223,9 @@
         </div>
         <div id="note-edit-region" class="note-edit-region">
           <div class="editor-toolbar">
+            <button id="btn-voice-dictate" data-i18n-title="editor.dictateTitle" data-i18n-aria-label="editor.dictateTitle" aria-pressed="false"><i data-icon="dictate"></i><span data-i18n="editor.dictate"></span></button>
+            <button id="attach" data-i18n-title="editor.attachMedia" data-i18n-aria-label="editor.attachMedia"><i data-icon="attach"></i></button>
+            <input type="file" id="media-file-input" accept="image/*,audio/*" hidden>
             <button data-md="# " data-i18n-title="editor.mdH1">H1</button>
             <button data-md="## " data-i18n-title="editor.mdH2">H2</button>
             <button data-md="**" data-end="**" data-i18n-title="editor.mdBold"><b>B</b></button>
@@ -227,9 +233,6 @@
             <button data-md="- [ ] " data-i18n-title="editor.mdTask" data-i18n-aria-label="editor.mdTask"><i data-icon="task"></i></button>
             <button data-md="> " data-i18n-title="editor.mdQuote" data-i18n-aria-label="editor.mdQuote">❞</button>
             <button data-md="```&#10;" data-end="&#10;```" data-i18n-title="editor.mdCode" data-i18n-aria-label="editor.mdCode"><i data-icon="code"></i></button>
-            <button id="btn-voice-dictate" data-i18n-title="editor.dictate" data-i18n-aria-label="editor.dictate"><i data-icon="mic"></i></button>
-            <button id="attach" data-i18n-title="editor.attachImage" data-i18n-aria-label="editor.attachImage"><i data-icon="image"></i></button>
-            <input type="file" id="media-file-input" accept="image/*" hidden>
           </div>
           <textarea id="markdown-textarea" data-i18n-aria-label="editor.contentAria" data-i18n-placeholder="editor.contentPlaceholder"></textarea>
           <div class="doc-metrics"><span id="stat-doc-words"></span><span id="stat-doc-chars"></span><span id="stat-doc-readtime"></span></div>
@@ -268,8 +271,9 @@
   <dialog id="voice-modal" class="voice-dialog">
     <div class="panel-head"><h3 data-i18n="voice.modalTitle">Voice note</h3><button class="icon-btn" id="voice-btn-close" data-i18n-aria-label="common.close"><i data-icon="close"></i></button></div>
     <div class="segments voice-presets">
+      <button type="button" data-voice-preset="opus12" aria-pressed="true" data-i18n="voice.economy"></button>
       <button type="button" data-voice-preset="opus32" aria-pressed="false">32k</button>
-      <button type="button" data-voice-preset="opus40" aria-pressed="true">40k</button>
+      <button type="button" data-voice-preset="opus40" aria-pressed="false">40k</button>
       <button type="button" data-voice-preset="opus48" aria-pressed="false">48k</button>
       <button type="button" data-voice-preset="dual" aria-pressed="false" data-i18n="voice.presetDual">HQ+Opus</button>
     </div>
@@ -365,7 +369,7 @@
     </div>
   </dialog>
 
-  <dialog id="confirm-modal"><h3></h3><p></p><form method="dialog" class="actions-row"><button class="btn" value="cancel" autofocus data-i18n="app.cancel">Cancel</button><button class="btn" value="ok" id="confirm-button"></button></form></dialog>
+  <dialog id="confirm-modal"><h3></h3><p></p><form method="dialog" class="actions-row"><button class="btn" value="cancel" autofocus data-i18n="app.cancel">Cancel</button><button class="btn destructive" id="confirm-alternate" value="alternate" hidden></button><button class="btn" value="ok" id="confirm-button"></button></form></dialog>
   <dialog id="image-lightbox-overlay"><button class="icon-btn" data-dismiss data-i18n-aria-label="common.close"><i data-icon="close"></i></button><img id="lightbox-img" alt=""></dialog>
   <section id="tour-overlay" class="panel hidden" data-i18n-aria-label="tour.aria"><div class="panel-head"><span id="tour-progress"></span><button class="icon-btn" id="tour-btn-skip" data-i18n-aria-label="tour.skip"><i data-icon="close"></i></button></div><h3 id="tour-title"></h3><p id="tour-content"></p><div class="tour-footer"><button id="tour-btn-prev" class="btn" data-i18n="common.prev">Back</button><button id="tour-btn-next" class="btn primary" data-i18n="common.next">Next</button></div></section>
   <input type="file" id="json-file-input" accept=".json,.txt,.md,.markdown,image/*" multiple hidden>

@@ -23,14 +23,13 @@ export const frontWidth = aspect => Math.min(1.61, Math.max(.53, aspect * 1.16))
 const vertexShader = `
   attribute vec3 position;
   attribute vec2 uv;
-  uniform mat4 projectionMatrix;
-  uniform mat4 modelViewMatrix;
+  uniform mat4 viewProjectionMatrix;
   varying vec3 direction;
   varying vec2 atlas;
   void main() {
     direction = position;
     atlas = vec2(1.-uv.x,uv.y);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+    gl_Position = viewProjectionMatrix * vec4(position,1.);
     gl_Position.z = gl_Position.w;
   }
 `;
@@ -115,11 +114,15 @@ export class SkyDome {
       geometry: { parameters: { phiLength: Math.PI * 2, thetaLength: Math.PI } }
     };
     this._mv = new Mat4();
+    this._mvp = new Mat4();
     this._translate = new Mat4();
 
     this.program = compileProgram(gl, vertexShader, fragmentShader);
     if (!this.program) return;
-    this._u = getUniforms(gl, this.program, ['projectionMatrix', 'modelViewMatrix', 'panorama', 'front', 'milkyWay', 'fieldWidth']);
+    this._u = getUniforms(gl, this.program, ['viewProjectionMatrix', 'panorama', 'front', 'milkyWay', 'fieldWidth']);
+    gl.useProgram(this.program);
+    gl.uniform1i(this._u.panorama, 0);
+    gl.uniform1i(this._u.front, 1);
     const attribs = getAttribs(gl, this.program, ['position', 'uv']);
     const geo = buildSphere(48000, lite ? 32 : 64, lite ? 16 : 32, Math.PI * 0.5);
     this.indexCount = geo.indices.length;
@@ -157,33 +160,34 @@ export class SkyDome {
       this.maps.cirrus.dispose();
       delete this.maps.cirrus;
     }
+    if (name !== 'milky' && this.maps.milky) {
+      this.maps.milky.dispose();
+      delete this.maps.milky;
+    }
   }
 
   draw(gl, camera) {
     if (!this.mesh.visible || !this.program || !this.uniforms.panorama.value) return 0;
     this._translate.identity().setPosition(this.mesh.position);
     this._mv.multiplyMatrices(camera.matrixWorldInverse, this._translate);
+    this._mvp.multiplyMatrices(camera.projectionMatrix, this._mv);
 
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
     gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
 
-    gl.uniformMatrix4fv(this._u.projectionMatrix, false, camera.projectionMatrix.elements);
-    gl.uniformMatrix4fv(this._u.modelViewMatrix, false, this._mv.elements);
+    gl.uniformMatrix4fv(this._u.viewProjectionMatrix, false, this._mvp.elements);
     gl.uniform1i(this._u.milkyWay, this.uniforms.milkyWay.value ? 1 : 0);
     gl.uniform1f(this._u.fieldWidth, this.uniforms.fieldWidth.value);
 
     const pano = this.uniforms.panorama.value;
-    const front = this.uniforms.front.value || pano;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, pano.handle);
-    gl.uniform1i(this._u.panorama, 0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, front.handle);
-    gl.uniform1i(this._u.front, 1);
+    if (!this.uniforms.milkyWay.value) {
+      const front = this.uniforms.front.value || pano;
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, front.handle);
+    }
 
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
     gl.bindVertexArray(null);

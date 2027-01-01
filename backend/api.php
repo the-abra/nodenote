@@ -6,6 +6,7 @@ require_once __DIR__ . '/kernel/bootstrap.php';
 require_once __DIR__ . '/kernel/db.php';
 require_once __DIR__ . '/kernel/auth.php';
 require_once __DIR__ . '/engines/account-engine.php';
+require_once __DIR__ . '/engines/media-engine.php';
 require_once __DIR__ . '/engines/sync-engine.php';
 require_once __DIR__ . '/engines/share-engine.php';
 

@@ -1,0 +1,78 @@
+#btn-voice-record, .editor-toolbar #btn-voice-dictate {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  width:auto; flex:none; padding:0 9px; white-space:nowrap;
+  font-size:12px; font-weight:650;
+}
+#btn-voice-record { height:34px; border-radius:20px; background:#ffffff0a; border:1px solid var(--line); }
+#btn-voice-record:hover { background:var(--soft); }
+#btn-voice-record .icon { width:16px; }
+.editor-toolbar #btn-voice-dictate { gap:4px; padding-inline:6px; }
+.editor-toolbar #btn-voice-dictate[aria-pressed=true] { color:var(--danger); background:#ff928e15; }
+#auto-save-badge { line-height:1.3; }
+.voice-presets { margin-inline:0; }
+.voice-presets button { padding-inline:5px; min-width:0; }
+.voice-presets button:first-child { flex:1.6; }
+.voice-presets button:last-child { flex:1.25; }
+.voice-spec { min-height:2em; }
+
+.md-audio-card {
+  --played:0%;
+  --light:color-mix(in srgb, var(--node-color) 45%, white);
+  display:grid; grid-template-columns:48px minmax(0,1fr) auto; align-items:center; column-gap:13px;
+  padding:14px 14px 5px; margin:14px 0; border:1px solid #ffffff24;
+  border-radius:17px; user-select:none; cursor:default; color:var(--ink);
+  background:radial-gradient(ellipse at 0 0, color-mix(in srgb,var(--node-color) 8%,transparent),transparent 80%),#0a0b11a8;
+  line-height:1.3; font-weight:500; font-size:13px;
+}
+.md-audio-card.playing { border-color:color-mix(in srgb,var(--node-color) 38%,transparent); }
+.note-play {
+  grid-row:1/3; display:grid; place-items:center; width:48px; height:48px; border-radius:50%;
+  color:var(--light); background:radial-gradient(circle,#171921 64%,transparent 66%),
+    conic-gradient(var(--light) var(--played), #ffffff30 var(--played));
+}
+.note-play:hover, .playing .note-play { box-shadow:0 0 14px color-mix(in srgb,var(--light) 12%, transparent); }
+.note-play .icon { width:19px; height:19px; }
+.md-audio-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700; letter-spacing:-.012em; }
+.note-encoding, .note-time, .note-rate { font:11px/1.4 var(--mono); color:var(--mist); white-space:nowrap; }
+.note-time { color:#989ba7; }
+.note-time .elapsed { color:var(--light); }
+.note-ruler { grid-column:2/-1; position:relative; height:34px; display:grid; align-items:center; }
+.note-ruler::before {
+  content:''; position:absolute; inset:6px 0;
+  background:linear-gradient(to right,var(--light) var(--played), #ffffff42 var(--played));
+  mask:repeating-linear-gradient(to right,#000 0 1px,transparent 1px 4px) center / 100% 9px no-repeat,
+    repeating-linear-gradient(to right,#000 0 1px,transparent 1px 20px) center / 100% 17px no-repeat;
+}
+.note-ruler input {
+  z-index:1; cursor:pointer; width:100%; height:34px; appearance:none; margin:0; padding:0;
+  background:none; border:none; color:var(--light); touch-action:pan-y;
+}
+.note-ruler input::-webkit-slider-thumb { appearance:none; width:3px; height:23px; border-radius:4px; background:currentColor; }
+.note-ruler input::-moz-range-thumb { width:3px; height:23px; border:none; border-radius:4px; background:currentColor; }
+.note-ruler input:disabled { visibility:hidden; }
+.note-encoding { grid-column:1/3; overflow:hidden; text-overflow:ellipsis; }
+.note-controls { display:flex; justify-self:end; align-items:center; gap:3px; margin-right:-7px; }
+.note-controls :is(button,a) {
+  display:grid; place-items:center; min-width:34px; height:34px; color:var(--mist); border-radius:9px;
+  text-decoration:none; padding-inline:5px;
+}
+.note-controls :is(button,a):hover { color:var(--ink); background:var(--soft); }
+.note-controls .note-rate { font-size:12px; color:var(--ink); min-width:45px; }
+.note-controls .icon { width:17px; height:17px; }
+.note-controls .note-rewind .icon { width:20px; height:20px; }
+@media (max-width:420px) {
+  .md-audio-card { column-gap:9px; padding-inline:10px; }
+  .note-time, .note-encoding { font-size:10px; }
+  .editor-head { gap:1px; }
+  .editor-head .shared-pill { padding-inline:4px; }
+  .voice-dialog { padding-inline:12px; }
+  .voice-presets { gap:2px; }
+  .voice-presets button { padding-inline:2px; font-size:11px; }
+}
+@media (max-width:355px) {
+  .editor-head .note-dot { display:none; }
+  .editor-head #auto-save-badge { font-size:10px; }
+  .editor-head:has(.shared-pill:not(.hidden)) #auto-save-badge { position:absolute; top:2px; left:16px; }
+  .editor-head .shared-pill { margin-right:auto; }
+}
+

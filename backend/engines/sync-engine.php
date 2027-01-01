@@ -38,9 +38,12 @@ function handle_sync(PDO $pdo, array $user, array $body): void
     $sharedUpdates = is_array($body['shared_updates'] ?? null) ? $body['shared_updates'] : [];
     $knownShared = is_array($body['known_shared_versions'] ?? null) ? $body['known_shared_versions'] : [];
 
+    $applied = [];
+    $wantKeys = is_array($body['want_shared_keys'] ?? null) ? $body['want_shared_keys'] : [];
+    $media = null;
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('SELECT version, iv, ciphertext, updated_at FROM vaults WHERE user_id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT version, iv, ciphertext, updated_at FROM vaults WHERE user_id = ? LIMIT 1 FOR UPDATE');
         $stmt->execute([$userId]);
         $existing = $stmt->fetch();
 
@@ -69,16 +72,17 @@ function handle_sync(PDO $pdo, array $user, array $body): void
             }
         }
 
+        if ($pushPayload && !$vaultResp['conflict'] && array_key_exists('media', $vaultReq)) {
+            save_media($pdo, false, $userId, $vaultReq['media']);
+        }
+
         // 2. Apply batched shared note updates from this client (single membership query, no N+1)
         if ($sharedUpdates) {
-            $memStmt = $pdo->prepare('SELECT shared_note_id FROM shared_note_members WHERE user_id = ?');
+            $memStmt = $pdo->prepare('SELECT shared_note_id FROM shared_note_members WHERE user_id = ? FOR UPDATE');
             $memStmt->execute([$userId]);
             $memberSet = array_fill_keys(array_column($memStmt->fetchAll(), 'shared_note_id'), true);
             $updWithVer = $pdo->prepare(
                 'UPDATE shared_notes SET version = version + 1, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ? AND version = ?'
-            );
-            $updAny = $pdo->prepare(
-                'UPDATE shared_notes SET version = version + 1, iv = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE id = ?'
             );
             foreach ($sharedUpdates as $upd) {
                 if (!is_array($upd)) continue;
@@ -86,15 +90,21 @@ function handle_sync(PDO $pdo, array $user, array $body): void
                 $cipher = valid_cipher_payload($upd['payload'] ?? null);
                 if ($sid === '' || !$cipher || !isset($memberSet[$sid])) continue;
                 $sharedBaseVer = (int)($upd['base_version'] ?? 0);
-                if ($sharedBaseVer > 0) {
-                    $updWithVer->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid, $sharedBaseVer]);
-                } else {
-                    $updAny->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid]);
-                }
+                if ($sharedBaseVer <= 0) continue;
+                $updWithVer->execute([$cipher['iv'], $cipher['ct'], $now, $username, $sid, $sharedBaseVer]);
+                if ($updWithVer->rowCount() !== 1) continue;
+                $applied[] = $sid;
+                if (array_key_exists('media', $upd)) save_media($pdo, true, $sid, $upd['media']);
             }
         }
 
+        if (is_array($body['known_media'] ?? null)) {
+            $media = fetch_media($pdo, $userId, $body['known_media']);
+        }
         $pdo->commit();
+    } catch (InvalidArgumentException $e) {
+        $pdo->rollBack();
+        json_out(['ok' => false, 'error' => 'invalid_media'], 400);
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
@@ -127,7 +137,7 @@ function handle_sync(PDO $pdo, array $user, array $body): void
             'members' => $memberMap[$id] ?? [],
             'updated_at' => (int)$row['updated_at'],
             'updated_by' => $row['updated_by'],
-            'wrapped_key' => $unchanged ? null : json_decode((string)$row['wrapped_key_json'], true),
+            'wrapped_key' => $unchanged && !in_array($id, $wantKeys, true) ? null : json_decode((string)$row['wrapped_key_json'], true),
             'payload' => $unchanged ? null : ['iv' => $row['iv'], 'ct' => $row['ciphertext']],
         ];
     }
@@ -137,5 +147,7 @@ function handle_sync(PDO $pdo, array $user, array $body): void
         'server_time' => $now,
         'vault' => $vaultResp,
         'shared_notes' => $sharedList,
+        'applied_shared' => $applied,
+        'media' => $media,
     ]);
 }

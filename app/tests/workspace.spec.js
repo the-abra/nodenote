@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { expectObjectMedia } from './media-helpers.js';
 import { readFile } from 'node:fs/promises';
 import { parseGraph } from '../src/kernel/graph-schema.js';
 
@@ -139,7 +140,7 @@ test('right-click opens sketch modal, auto-saves on unfocus, ignores blank, surv
   await page.mouse.click(10, 10); // click dialog backdrop
   await expect(page.locator('#sketch-modal')).toBeHidden();
   await expect(page.locator(editor)).toHaveAttribute('data-mode', 'preview');
-  await expect(page.locator('#markdown-preview-output img')).toHaveAttribute('src', /^data:image\/png/);
+  await expectObjectMedia(page.locator('#markdown-preview-output img'), /^image\/png/);
   await page.click(close);
 
   await page.click('.menu-btn');
@@ -160,7 +161,7 @@ test('right-click opens sketch modal, auto-saves on unfocus, ignores blank, surv
   await page.reload();
   await page.click('[data-id=atlas]');
   const drawing = page.locator('#markdown-preview-output img');
-  await expect(drawing).toHaveAttribute('src', /^data:image\/png/);
+  await expectObjectMedia(drawing, /^image\/png/);
   await drawing.click();
   await expect(page.locator('#image-lightbox-overlay')).toBeVisible();
 });
@@ -169,7 +170,10 @@ test('the app shell, Milky Way sky and deferred Markdown preview open offline be
   await open(page);
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  expect(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)).toMatch(/\/nodenote\/sw\.js$/);
+  const worker = new URL(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL));
+  expect(worker.pathname).toBe('/nodenote/sw.js');
+  const compact = await page.evaluate(() => nodeManager.sceneManager.lite);
+  expect(worker.search).toBe(compact ? '?sky=2k' : '');
   await context.setOffline(true);
   await page.reload();
   await expect(page.locator('#header-node-count')).toHaveText('9');

@@ -44,7 +44,7 @@ for (const fallback of [false, true]) {
       expect(info).toEqual([Math.PI * 2, Math.PI, 9, 15, 5]);
     }
     const heavy = await page.evaluate(() => performance.getEntriesByType('resource')
-      .some(r => /8k_stars|\.mp4$/i.test(r.name)));
+      .some(r => /8k_stars|\.(mp4|m4a|webm)$/i.test(r.name)));
     expect(heavy).toBe(false);
     await page.evaluate(() => {
       window.nodeManager.load({ nodes: [] });

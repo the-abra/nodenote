@@ -16,9 +16,8 @@ import { icon, initIcons } from './kernel/icons.js';
 import { colors } from './kernel/atlas.js';
 import { $, ask, notify } from './kernel/dom.js';
 import { onLangChange, setLang, t } from './kernel/i18n.js';
-import { applyPerfClass, bindVisualViewport } from './kernel/perf.js';
+import { bindVisualViewport } from './kernel/perf.js';
 
-applyPerfClass();
 bindVisualViewport();
 initIcons();
 const prefs = preferences();
@@ -26,7 +25,7 @@ setLang(prefs.lang, false);
 
 const scene = new Scene3DManager(prefs);
 const audio = new CosmicAudioManager(prefs);
-const changed = (debounce, sharedId, skipSync) => workspace.changed(debounce, sharedId, skipSync);
+const changed = (...args) => workspace.changed(...args);
 const notes = new NodeEngine(scene, changed, audio, notify);
 const links = new ConstellationManager(scene, notes, changed);
 scene.nodeManager = notes;
@@ -47,7 +46,7 @@ let authModal;
 const syncEngine = new SyncEngine(workspace, notes, notify, ask, status => authModal?.updateHeaderChip(status));
 authModal = new AuthModal(syncEngine, notify);
 editor.syncEngine = syncEngine;
-workspace.onSyncDirty = sharedId => syncEngine.markDirty(sharedId);
+workspace.onSyncDirty = (sharedId, typing) => syncEngine.markDirty(sharedId, typing);
 window.syncEngine = syncEngine;
 
 let currentPanel = null, anchor = null, indexMode = 'all', contextId = null, undoTimer;
@@ -265,6 +264,6 @@ window.addEventListener('keydown', e => {
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => console.warn(t('storage.swUnavailable')));
+    navigator.serviceWorker.register(scene.lite ? './sw.js?sky=2k' : './sw.js', { scope: './' }).catch(() => console.warn(t('storage.swUnavailable')));
   });
 }

@@ -35,7 +35,7 @@ export class CanvasAtlas {
         const from = nodes.get(link.fromId), to = nodes.get(link.toId);
         const a = from.view, b = to.view;
         if (a.z < .5 || b.z < .5) continue;
-        const seed = hash(link.id);
+        const seed = link._phase ?? hash(link.id);
         controlPoint(from.position,to.position,seed,mid).project(camera);
         const x = (mid.x+1)*width*.5, y = (1-mid.y)*height*.5;
         if (!Number.isFinite(x+y)) continue;
@@ -79,7 +79,7 @@ export class CanvasAtlas {
     c.fillRect(x-size,y-size,size*2,size*2);
     if (r < 3) return;
 
-    const phase = hash(id), spin = tau*(clock/TUMBLE_PERIOD+phase);
+    const phase = view.hash ?? hash(id), spin = tau*(clock/TUMBLE_PERIOD+phase);
     const ca = Math.cos(spin), sa = Math.sin(spin);
     c.lineWidth = Math.min(2.52,Math.max(1,r*.04));
     c.globalAlpha = .87 * opacity;

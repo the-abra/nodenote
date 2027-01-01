@@ -1,5 +1,6 @@
 // Pure PCM/WAV helpers and Opus preset selection (zero dependencies).
 export const VOICE_PRESETS = [
+  { id: 'opus12', bps: 12000, mode: 'opus' },
   { id: 'opus32', bps: 32000, mode: 'opus', label: '32k' },
   { id: 'opus40', bps: 40000, mode: 'opus', label: '40k' },
   { id: 'opus48', bps: 48000, mode: 'opus', label: '48k' },
@@ -7,8 +8,9 @@ export const VOICE_PRESETS = [
 ];
 
 const MIME_CANDIDATES = [
-  'audio/webm;codecs=opus',
   'audio/ogg;codecs=opus',
+  'audio/webm;codecs=opus',
+  'audio/mp4;codecs=opus',
   'audio/mp4;codecs=mp4a.40.2',
   'audio/mp4'
 ];
@@ -21,6 +23,12 @@ export function pickOpusMime() {
     } catch { /* ignore */ }
   }
   return '';
+}
+
+export function codecName(mime) {
+  if (/opus/i.test(mime)) return 'Opus';
+  if (/mp4a|aac/i.test(mime)) return 'AAC';
+  return mime ? audioExtension(mime).toUpperCase() : '';
 }
 
 export function downsampleMono(chunks, srcRate, targetRate = 24000) {
@@ -96,9 +104,11 @@ export function formatDuration(ms) {
 
 export function audioExtension(mimeOrDataUrl) {
   const s = String(mimeOrDataUrl || '').toLowerCase();
+  if (s.includes('flac')) return 'flac';
+  if (s.includes('aac')) return 'aac';
   if (s.includes('wav')) return 'wav';
   if (s.includes('ogg')) return 'ogg';
-  if (s.includes('mp4') || s.includes('m4a') || s.includes('aac')) return 'm4a';
+  if (s.includes('mp4') || s.includes('m4a')) return 'm4a';
   if (s.includes('mpeg') || s.includes('mp3')) return 'mp3';
   return 'webm';
 }

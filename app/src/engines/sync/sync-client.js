@@ -102,6 +102,9 @@ export class SyncClient {
       this.debugger?.record('api_error', { action, status: res.status, ms, code });
       const map = {
         invalid_credentials: 'sync.errInvalidCreds',
+        invalid_media: 'storage.invalidMedia',
+        payload_too_large: 'sync.tooLarge',
+        share_conflict: 'sync.shareConflict',
         username_taken: 'sync.errUserExists',
         user_not_found: 'sync.errUserNotFound',
         unauthorized: 'sync.errInvalidCreds'

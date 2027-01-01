@@ -1,4 +1,4 @@
-import { imageMarkup, saveImage } from '../../kernel/storage.js';
+import { canvasBlob, imageMarkup, removeImage, saveImage } from '../../kernel/storage.js';
 import { t } from '../../kernel/i18n.js';
 import { $ } from '../../kernel/dom.js';
 
@@ -35,22 +35,23 @@ export class SketchModal {
   }
 
   open(editor) {
-    if (!editor?.node || this.isOpen) return;
+    if (!editor?.node || this.isOpen || this.committing || this.editor) return;
     this.editor = editor;
+    this.target = editor.node;
     this.discarding = false;
     this.clear();
     this.dialog.showModal();
   }
 
   async commit() {
-    if (this.committing || !this.editor?.node || !this.hasInk) return false;
+    if (this.committing || !this.target || !this.hasInk) return false;
     const editor = this.editor;
-    const nodeId = editor.activeNodeId;
+    const nodeId = this.target.id;
     this.committing = true;
     try {
-      const key = await saveImage(this.canvas.toDataURL('image/png'), 'sketch');
+      const key = await saveImage(await canvasBlob(this.canvas), 'sketch');
       const node = editor.nodeManager.nodes.get(nodeId);
-      if (!node) return false;
+      if (node !== this.target) { await removeImage(key); return false; }
       const base = node.content ?? '';
       const sep = base && !base.endsWith('\n') ? '\n\n' : base ? '\n' : '';
       const content = base + sep + imageMarkup(key, t('editor.sketchName')) + '\n';
@@ -81,6 +82,7 @@ export class SketchModal {
       this.canvas.setPointerCapture(e.pointerId);
       const [x, y] = this.pos(e);
       this.ctx.beginPath();
+      this.last = [x, y];
       this.ctx.moveTo(x, y);
       this.ctx.lineTo(x + .1, y + .1);
       this.ctx.stroke();
@@ -88,7 +90,10 @@ export class SketchModal {
     });
     this.canvas.addEventListener('pointermove', e => {
       if (!this.canvas.hasPointerCapture(e.pointerId)) return;
-      this.ctx.lineTo(...this.pos(e));
+      this.ctx.beginPath();
+      this.ctx.moveTo(...this.last);
+      this.last = this.pos(e);
+      this.ctx.lineTo(...this.last);
       this.ctx.stroke();
       this.hasInk = true;
     });
@@ -107,8 +112,10 @@ export class SketchModal {
       if (shouldCommit) await this.commit();
       else this.clear();
       this.editor = null;
-      if (editor?.activeNodeId) {
-        editor.tab('note');
+      const same = editor?.node === this.target;
+      this.target = null;
+      if (same && editor?.activeNodeId) {
+        editor.tab('note', false);
         editor.setMode('preview');
       }
     });

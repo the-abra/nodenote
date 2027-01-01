@@ -1,4 +1,4 @@
-import { audioMarkup, collectImages, fileAudio, fileImage, imageMarkup, isMedia, mediaKeys, removeImage, saveMedia } from '../../kernel/storage.js';
+import { audioMarkup, collectImages, fileAudio, fileImage, imageMarkup, isMedia, graphMediaKeys, replaceMediaKeys, removeImage, saveMedia } from '../../kernel/storage.js';
 import { parseGraph } from '../../kernel/graph-schema.js';
 import { getLang, t } from '../../kernel/i18n.js';
 import { layoutPositions } from '../graph/layout-engine.js';
@@ -17,8 +17,7 @@ function download(name, type, text) {
 }
 
 function replaceKeys(content, images, embed = false) {
-  return content.replace(/(?:localmedia:|media:\/\/)(media_(?:img|sketch|audio)_[a-zA-Z0-9_-]+)/g,
-    (src, key) => images[key] ? (embed ? images[key] : 'localmedia:' + images[key]) : src);
+  return replaceMediaKeys(content, key => images[key] ? (embed ? images[key] : 'localmedia:' + images[key]) : null);
 }
 
 export class ExportEngine {
@@ -58,10 +57,11 @@ export class ExportEngine {
   }
 
   async exportJSON() {
-    const snapshot = JSON.stringify(this.workspace.current());
-    const media = await collectImages(snapshot);
-    const missing = Object.keys(media).length < mediaKeys(snapshot).size;
-    const data = { version: '3.0.0', exportedAt: new Date().toISOString(), ...JSON.parse(snapshot), media };
+    const snapshot = JSON.parse(JSON.stringify(this.workspace.current()));
+    const keys = graphMediaKeys(snapshot);
+    const media = await collectImages(keys);
+    const missing = Object.keys(media).length < keys.size;
+    const data = { version: '3.0.0', exportedAt: new Date().toISOString(), ...snapshot, media };
     download('json', 'application/json', JSON.stringify(data, null, 2));
     this.notify(missing ? t('export.missingMedia') : t('export.jsonReady'));
   }
@@ -111,7 +111,7 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
     )) return;
     const staged = {};
     try {
-      for (const key of mediaKeys(JSON.stringify(data.nodes))) {
+      for (const key of graphMediaKeys(data)) {
         const value = data.media?.[key];
         if (!value) continue;
         if (!isMedia(value)) throw new Error(t('storage.invalidMedia'));
@@ -132,6 +132,7 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
     this.busy = true;
     const manager = this.nodeManager;
     manager.markdownModal.close();
+    const staged = [];
     try {
       if (list.some(file => /\.json$/i.test(file.name))) {
         if (list.length !== 1) return this.notify(t('export.singleJsonOnly'));
@@ -141,8 +142,12 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
         for (const file of list) {
           const title = file.name.replace(/\.[^/.]+$/, '');
           if (/\.(?:md|markdown|txt)$/i.test(file.name)) additions.push({ title, content: await file.text() });
-          else if (file.type.startsWith('image/')) additions.push({ title, content: imageMarkup(await fileImage(file), file.name) });
-          else if (file.type.startsWith('audio/')) additions.push({ title, content: audioMarkup(await fileAudio(file), file.name) });
+          else if (/^(image|audio)\//.test(file.type)) {
+            const audio = file.type.startsWith('audio/');
+            const key = await (audio ? fileAudio(file) : fileImage(file));
+            staged.push(key);
+            additions.push({ title, content: (audio ? audioMarkup : imageMarkup)(key, file.name) });
+          }
         }
         if (!additions.length) return this.notify(t('export.unsupportedFile'));
         const batch = !manager.nodes.size && additions.length > 2;
@@ -150,11 +155,13 @@ nav{margin:1.5rem 0;font-size:.85rem}.task{list-style:none}.done{text-decoration
         additions.forEach((data, i) => manager.createNode({ ...data, position: positions?.get(i) }, true));
         manager.framed = false;
         manager.updateAppearance();
+        staged.length = 0;
         this.workspace.changed();
         manager.sceneManager.home();
         this.notify(t('export.addedCount', { count: additions.length }));
       }
     } catch {
+      await Promise.all(staged.map(removeImage));
       this.notify(t('export.importFailed'));
     } finally { this.busy = false; }
   }

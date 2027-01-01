@@ -1,5 +1,7 @@
-import { uid } from '../../kernel/atlas.js';
+import { hash, uid } from '../../kernel/atlas.js';
 import { t } from '../../kernel/i18n.js';
+
+const EMPTY_MAP = new Map();
 
 export class ConstellationManager {
   constructor(sceneManager, nodeManager, onStateChanged) {
@@ -15,7 +17,7 @@ export class ConstellationManager {
   }
 
   related(id) {
-    return this.neighbors.get(id) ?? new Map();
+    return this.neighbors.get(id) ?? EMPTY_MAP;
   }
 
   addConnection(fromId, toId, id, silent = false) {
@@ -25,6 +27,7 @@ export class ConstellationManager {
     if (existing) return this.connections.get(existing);
     if (!id || this.connections.has(id)) id = uid('conn');
     const connection = { id, fromId, toId };
+    Object.defineProperty(connection, '_phase', { value: hash(id) });
     this.connections.set(id, connection);
     for (const [a,b] of [[fromId,toId],[toId,fromId]]) {
       if (!this.neighbors.has(a)) this.neighbors.set(a,new Map());

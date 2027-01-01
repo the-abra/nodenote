@@ -33,8 +33,8 @@ export class Vec2 {
   copy(v) { this.x = v.x; this.y = v.y; return this; }
   clone() { return new Vec2(this.x, this.y); }
   subVectors(a, b) { this.x = a.x - b.x; this.y = a.y - b.y; return this; }
-  length() { return Math.hypot(this.x, this.y); }
-  distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y); }
+  length() { return Math.sqrt(this.x * this.x + this.y * this.y); }
+  distanceTo(v) { const dx = this.x - v.x, dy = this.y - v.y; return Math.sqrt(dx * dx + dy * dy); }
 }
 
 export class Vec3 {
@@ -51,8 +51,8 @@ export class Vec3 {
   multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; }
   divideScalar(s) { return this.multiplyScalar(1 / s); }
   lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
-  length() { return Math.hypot(this.x, this.y, this.z); }
-  distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); }
+  length() { return Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z); }
+  distanceTo(v) { const dx = this.x - v.x, dy = this.y - v.y, dz = this.z - v.z; return Math.sqrt(dx * dx + dy * dy + dz * dz); }
   normalize() { return this.divideScalar(this.length() || 1); }
   setLength(len) { return this.normalize().multiplyScalar(len); }
   dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
@@ -151,6 +151,8 @@ export class Quat {
       this.y = (m23 + m32) / s;
       this.z = 0.25 * s;
     }
+    const length = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
+    this.x /= length; this.y /= length; this.z /= length; this.w /= length;
     return this;
   }
 }

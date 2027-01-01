@@ -5,76 +5,39 @@ import { $ } from '../../kernel/dom.js';
 export function attachMediaTools(editor) {
   const file = $('media-file-input');
   $('attach').addEventListener('click', () => file.click());
+  const accept = (item, event) => {
+    if (!item || !/^(audio|image)\//.test(item.type)) return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    const audio = item.type.startsWith('audio/');
+    attachMedia(editor, audio ? fileAudio(item) : fileImage(item), item.name, audio);
+  };
   file.addEventListener('change', () => {
-    const image = file.files[0];
-    if (image) editor.attach(fileImage(image), image.name);
+    accept(file.files[0]);
     file.value = '';
   });
-  const handleDrop = e => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file?.type.startsWith('image/')) {
-      e.preventDefault();
-      e.stopPropagation();
-      editor.attach(fileImage(file), file.name);
-    } else if (file?.type.startsWith('audio/')) {
-      e.preventDefault();
-      e.stopPropagation();
-      attachAudioPromise(editor, fileAudio(file), file.name);
-    }
-  };
-  const handlePaste = e => {
-    const image = e.clipboardData?.files?.[0];
-    if (image?.type.startsWith('image/')) {
-      e.preventDefault();
-      editor.attach(fileImage(image), image.name);
-    }
-  };
-  // Allow dropping/pasting images directly onto either preview or textarea.
   editor.surface.addEventListener('dragover', e => {
     if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
   });
-  editor.surface.addEventListener('drop', handleDrop);
-  editor.textarea.addEventListener('paste', handlePaste);
+  editor.surface.addEventListener('drop', e => accept(e.dataTransfer?.files?.[0], e));
+  editor.textarea.addEventListener('paste', e => accept(e.clipboardData?.files?.[0], e));
 }
 
-async function attachAudioPromise(editor, keyPromise, name) {
+export async function attachMedia(editor, keyPromise, name, audio = false) {
   const node = editor.node;
   try {
     const key = await keyPromise;
     if (node !== editor.node || !node) return removeImage(key);
-    const markup = '\n' + audioMarkup(key, name) + '\n';
+    const markup = '\n' + (audio ? audioMarkup : imageMarkup)(key, name) + '\n';
     if (editor.mode === 'edit') editor.insert(markup);
     else {
-      const content = (node.content ?? '') + markup;
-      editor.nodeManager.updateNodeProperties(editor.activeNodeId, { content });
-      editor.textarea.value = content;
+      editor.nodeManager.updateNodeProperties(node.id, { content: (node.content ?? '') + markup });
       editor.updateDocStats();
     }
     editor.workspace.flush();
     editor.setMode('preview');
   } catch {
-    editor.notify(t('storage.invalidMedia'));
-  }
-}
-
-export async function attachImagePromise(editor, keyPromise, name) {
-  const node = editor.node;
-  try {
-    const key = await keyPromise;
-    if (node !== editor.node || !node) return removeImage(key);
-    const markup = '\n' + imageMarkup(key, name) + '\n';
-    if (editor.mode === 'edit') {
-      editor.insert(markup);
-    } else {
-      const content = (node.content ?? '') + markup;
-      editor.nodeManager.updateNodeProperties(editor.activeNodeId, { content });
-      editor.textarea.value = content;
-      editor.updateDocStats();
-    }
-    editor.workspace.flush();
-    editor.setMode('preview');
-  } catch {
-    editor.notify(t('editor.imageAttachError'));
+    editor.notify(t(audio ? 'storage.writeError' : 'editor.imageAttachError'));
   }
 }
 
@@ -85,6 +48,7 @@ export function attachVoiceDictation(editor) {
   btn.addEventListener('click', () => {
     if (editor.dictation) return editor.stopDictation();
     const recognition = editor.dictation = new Speech();
+    window.mediaPlayer?.suspend(recognition);
     recognition.lang = speechLang();
     recognition.onresult = e => {
       if (editor.dictation === recognition) editor.insert(e.results[0][0].transcript + ' ');
@@ -134,7 +98,7 @@ export function attachSurfaceGestures(editor) {
 
   // Right-click inside the note opens the Sketch modal directly.
   surface.addEventListener('contextmenu', e => {
-    if (e.target.closest('img')) return;
+    if (isInteractive(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
     editor.sketchModal.open(editor);
@@ -144,7 +108,7 @@ export function attachSurfaceGestures(editor) {
   surface.addEventListener('pointerdown', e => {
     holdFired = false;
     if (e.pointerType !== 'touch' || !e.isPrimary) return;
-    if (e.target.closest('img, input, button, a')) return;
+    if (isInteractive(e.target)) return;
     holdX = e.clientX;
     holdY = e.clientY;
     clearTimeout(holdTimer);

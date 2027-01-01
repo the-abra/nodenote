@@ -10,6 +10,13 @@ export class MinimapController {
     this.chart = document.createElement('canvas');
     this.chart.width = this.canvas.width;
     this.chart.height = this.canvas.height;
+    this.dial = document.createElement('canvas');
+    this.dial.width = this.canvas.width;
+    this.dial.height = this.canvas.height;
+    this.paintDial();
+    this.sectorGrad = this.ctx.createLinearGradient(0, 0, 0, 62);
+    this.sectorGrad.addColorStop(0, 'rgba(255,255,255,.28)');
+    this.sectorGrad.addColorStop(1, 'rgba(255,255,255,.01)');
     this.points = new Map();
     this.canvas.parentElement.addEventListener('click',e => {
       const near = e.detail && this.hit(e);
@@ -33,11 +40,12 @@ export class MinimapController {
     const rect = this.canvas.getBoundingClientRect();
     const x = (e.clientX-rect.left)*150/rect.width;
     const y = (e.clientY-rect.top)*150/rect.height;
-    let near = null, distance = 10;
+    let near = null, bestSq = 100;
     for (const [id,p] of this.points) {
-      const d = Math.hypot(x-p.x, y-p.y);
-      if (d < distance) {
-        distance = d;
+      const dx = x-p.x, dy = y-p.y;
+      const d2 = dx*dx + dy*dy;
+      if (d2 < bestSq) {
+        bestSq = d2;
         near = this.manager.nodes.get(id);
       }
     }
@@ -58,10 +66,7 @@ export class MinimapController {
     c.drawImage(this.chart,0,0);
     c.setTransform(2,0,0,2,150,150);
     c.rotate(-angle);
-    const sector = c.createLinearGradient(0,0,0,62);
-    sector.addColorStop(0,'rgba(255,255,255,.28)');
-    sector.addColorStop(1,'rgba(255,255,255,.01)');
-    c.fillStyle = sector;
+    c.fillStyle = this.sectorGrad;
     c.beginPath();
     c.moveTo(0,0);
     c.arc(0,0,62,Math.PI*.33,Math.PI*.67);
@@ -74,13 +79,10 @@ export class MinimapController {
     c.fill();
   }
 
-  // Only the viewing sector turns with the camera. Keep the projected map,
-  // its connections and the tick marks until the data actually changes.
-  paintChart() {
-    const c = this.chart.getContext('2d');
+  paintDial() {
+    const c = this.dial.getContext('2d');
     const tau = 2*Math.PI;
     c.setTransform(2,0,0,2,0,0);
-    c.clearRect(0,0,150,150);
     const circle = (x,y,r,color,stroke=false) => {
       c.beginPath();
       c.arc(x,y,r,0,tau);
@@ -103,12 +105,31 @@ export class MinimapController {
     c.fillRect(-62,-.4,124,.8);
     c.fillRect(-.4,-62,.8,124);
     c.restore();
+  }
+
+  // Only the viewing sector turns with the camera. Keep the projected map,
+  // its connections and the tick marks until the data actually changes.
+  paintChart() {
+    const c = this.chart.getContext('2d');
+    const tau = 2*Math.PI;
+    c.setTransform(1,0,0,1,0,0);
+    c.clearRect(0,0,this.chart.width,this.chart.height);
+    c.drawImage(this.dial,0,0);
+    c.setTransform(2,0,0,2,0,0);
+    const circle = (x,y,r,color,stroke=false) => {
+      c.beginPath();
+      c.arc(x,y,r,0,tau);
+      if (stroke) { c.strokeStyle=color; c.stroke(); }
+      else { c.fillStyle=color; c.fill(); }
+    };
+    c.lineWidth = .7;
 
     const {nodes,constellationManager} = this.manager;
     const center = this.scene.homeTarget;
     let radius = 170;
     for (const {position:p} of nodes.values()) {
-      radius = Math.max(radius, Math.hypot(p.x-center.x, p.y-center.y));
+      const dx = p.x-center.x, dy = p.y-center.y;
+      radius = Math.max(radius, Math.sqrt(dx*dx + dy*dy));
     }
     this.points.clear();
     for (const n of nodes.values()) this.points.set(n.id,{

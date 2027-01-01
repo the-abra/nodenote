@@ -1,16 +1,29 @@
-import { Vec3, Vec4 } from '../../kernel/math3d.js';
-import { colors, tagList, uid, placeExample } from '../../kernel/atlas.js';
+import { Vec3 } from '../../kernel/math3d.js';
+import { colors, hash, tagList, uid, placeExample } from '../../kernel/atlas.js';
 import { icon } from '../../kernel/icons.js';
 import { t } from '../../kernel/i18n.js';
 import { layoutPositions } from './layout-engine.js';
+import { BIN_WIDTH, projectLabels } from './label-projection.js';
 import { bindNodeInteractions } from './node-interact.js';
 
 const hit = new Vec3();
-const clip = new Vec4();
+
 const cameraRight = new Vec3();
 const cameraUp = new Vec3();
 const _candidate = new Vec3();
 const _pos = new Vec3();
+const iconTemplates = new Map();
+
+function cloneIcon(glyph) {
+  let node = iconTemplates.get(glyph);
+  if (!node) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = icon(glyph);
+    node = tpl.content.firstElementChild;
+    if (node) iconTemplates.set(glyph, node);
+  }
+  return node ? node.cloneNode(true) : null;
+}
 
 export class NodeEngine {
   constructor(sceneManager, onStateChanged, audioManager, notify) {
@@ -26,6 +39,7 @@ export class NodeEngine {
     this.container = document.getElementById('css3d-container');
     this.preview = document.getElementById('hover-preview-card');
     this.visible = [];
+    this.labelBins = new Map();
     this.growing = new Map();
     bindNodeInteractions(this);
   }
@@ -49,7 +63,8 @@ export class NodeEngine {
       let distance = Infinity;
       for (const node of this.nodes.values()) {
         const d = hit.subVectors(node.position, candidate);
-        distance = Math.min(distance, Math.hypot(d.dot(cameraRight), d.dot(cameraUp)) - node.view.radius);
+        const rx = d.dot(cameraRight), ry = d.dot(cameraUp);
+        distance = Math.min(distance, Math.sqrt(rx * rx + ry * ry) - node.view.radius);
       }
       if (distance > best) { best = distance; pos.copy(candidate); }
       if (distance > 44 + 58 * scale) break;
@@ -57,7 +72,7 @@ export class NodeEngine {
     return { x: pos.x, y: pos.y, z: pos.z };
   }
 
-  createNode(data = {}, silent = false) {
+  createNode(data = {}, silent = false, target = this.container) {
     const id = data.id && !this.nodes.has(data.id) ? data.id : uid('node');
     const content = data.content ?? '';
     const title = data.title ?? (content.match(/^#+[ \t]+(.+)$/m)?.[1]?.trim() || t('note.newTitle'));
@@ -81,13 +96,18 @@ export class NodeEngine {
     button.dataset.id = id;
     const label = document.createElement('span');
     label.className = 'node-label';
-    label.innerHTML = icon(node.glyph);
+    const svg = cloneIcon(node.glyph);
+    if (svg) label.append(svg);
     const text = document.createElement('span');
     label.append(text);
     button.append(label);
-    this.container.append(button);
+    target.append(button);
     Object.defineProperty(node, 'view', {
-      value: { button, label, text, radius: node.baseRadius, tags: tagList(content), r: 0 }
+      value: {
+        button, label, text, radius: node.baseRadius, tags: tagList(content), r: 0,
+        hash: hash(id), glyph: node.glyph, foldedTitle: null, foldedContent: null,
+        lastActive: false, lastHub: false, lastSource: false
+      }
     });
     this.nodes.set(id, node);
     this.updateLabel(node);
@@ -109,7 +129,8 @@ export class NodeEngine {
     button.classList.toggle('shared', Boolean(node.sharedId));
     if (node.view.glyph !== node.glyph) {
       const svgEl = label.querySelector('svg');
-      if (svgEl) svgEl.outerHTML = icon(node.glyph);
+      const next = cloneIcon(node.glyph);
+      if (svgEl && next) svgEl.replaceWith(next);
       node.view.glyph = node.glyph;
     }
   }
@@ -117,21 +138,32 @@ export class NodeEngine {
   updateNodeProperties(id, props, debounce = false) {
     const node = this.nodes.get(id);
     if (!node) return;
+    const wasFiltered = this.activeFilterTag && node.view.tags.includes(this.activeFilterTag);
     Object.assign(node, props);
     node.updatedAt = Date.now();
-    if ('content' in props) node.view.tags = tagList(node.content);
+    if ('title' in props) node.view.foldedTitle = null;
+    if ('content' in props) {
+      node.view.tags = tagList(node.content);
+      node.view.foldedContent = null;
+    }
     if ('title' in props || 'color' in props || 'isBookmarked' in props || 'glyph' in props || 'sharedId' in props) {
       this.updateLabel(node);
     }
     if (this.markdownModal?.activeNodeId === id) this.markdownModal.sync(node, props);
     const sharedDirty = node.sharedId && ('title' in props || 'content' in props) ? node.sharedId : null;
-    this.onStateChanged(debounce, sharedDirty);
+    // Text edits update the label DOM directly. Geometry only changes if
+    // editing a tag changes the active filter or a visual property changed.
+    const textOnly = Object.keys(props).every(k => k === 'content' || k === 'title');
+    const filtered = this.activeFilterTag && node.view.tags.includes(this.activeFilterTag);
+    this.onStateChanged(debounce, sharedDirty, false, !textOnly || wasFiltered !== filtered);
   }
 
   load({ nodes, connections = [], framed = false }) {
     this.clearAll(true);
     this.framed = framed;
-    for (const n of nodes) this.createNode(n, true);
+    const frag = document.createDocumentFragment();
+    for (const n of nodes) this.createNode(n, true, frag);
+    this.container.append(frag);
     if (framed) placeExample(this.nodes, innerWidth, innerHeight);
     for (const c of connections) this.constellationManager.addConnection(c.fromId, c.toId, c.id, true);
     this.updateAppearance();
@@ -165,6 +197,7 @@ export class NodeEngine {
     this.nodes.clear();
     this.growing.clear();
     this.visible.length = 0;
+    this.labelBins.clear();
     this.container.replaceChildren();
     this.selectedNodeId = null;
     if (!silent) this.onStateChanged();
@@ -220,90 +253,50 @@ export class NodeEngine {
       const muted = this.activeFilterTag && !v.tags.includes(this.activeFilterTag);
       v.opacity = muted ? .15 : focus && !source && !v.active && !related.has(n.id) ? .45 : 1;
       if (v.buttonOpacity !== v.opacity) v.button.style.opacity = v.buttonOpacity = v.opacity;
-      v.button.classList.toggle('active', v.active);
+      if (v.lastActive !== v.active) { v.lastActive = v.active; v.button.classList.toggle('active', v.active); }
       v.hub = n.baseRadius > 45 && size < 20;
-      v.button.classList.toggle('hub', v.hub);
-      v.button.classList.toggle('source', source === n.id);
+      if (v.lastHub !== v.hub) { v.lastHub = v.hub; v.button.classList.toggle('hub', v.hub); }
+      const isSource = source === n.id;
+      if (v.lastSource !== isSource) { v.lastSource = isSource; v.button.classList.toggle('source', isSource); }
     }
   }
 
-  advanceGrowth(now) {
+  advanceGrowth(now, changes) {
     for (const [v, { from, to, start, duration }] of this.growing) {
       const tNorm = this.sceneManager.prefs.motion ? Math.min(1, Math.max(0, (now - start) / duration)) : 1;
+      changes?.push(v);
       v.radius = from + (to - from) * (1 - (1 - tNorm) ** 3);
       if (tNorm === 1) this.growing.delete(v);
     }
   }
 
   project(projection, width, height, field) {
-    const dense = this.nodes.size > 35;
-    this.directPick = this.nodes.size > 120;
-    const limit = this.sceneManager.prefs.labels ? Math.max(9, Math.min(36, width * height / (dense ? 57000 : 21000))) : 0;
-    const compact = width <= 745 || width / height < .91;
-    const font = height <= 600 ? 11 : width <= 560 ? Math.min(13, Math.max(11, width * .031)) :
-      compact ? 12.5 : Math.min(17, Math.max(13, width * .0104));
-    const reading = this.markdownModal?.activeNodeId && width > 850;
-    const visible = this.visible;
-    visible.length = 0;
-    for (const n of this.nodes.values()) {
-      const v = n.view, p = n.position;
-      clip.set(p.x, p.y, p.z, 1).applyMatrix4(projection);
-      v.z = clip.w;
-      v.x = (clip.x / v.z + 1) * width * .5;
-      v.y = (1 - clip.y / v.z) * height * .5;
-      v.r = Math.min(height * 1.5, v.radius * height / (2 * field * v.z));
-      const inView = v.z > .5 && clip.z <= v.z && v.x > -v.r && v.x < width + v.r && v.y > -v.r && v.y < height + v.r;
-      v.visible = inView;
-      if (!inView) { if (v.shown !== false) { v.button.hidden = true; v.shown = false; } continue; }
-      v.hitRadius = Math.max(this.nodes.size < 25 ? 20 : 8, v.r + 2);
-      v.priority = (v.active ? 1e5 : 0) + (n.isBookmarked ? 1e3 : 0) + v.r * v.opacity;
-      visible.push(v);
-    }
-    visible.sort((a, b) => b.priority - a.priority);
-    const labels = [];
-    for (const v of visible) {
-      let show = labels.length < limit && v.opacity > .2;
-      v.baseline = v.y + v.hitRadius + (height <= 600 ? 11 : width <= 560 ? 16 : 21) + (v.hub ? 6 : 0);
-      const size = font * (v.hub ? 1.25 : 1);
-      v.titleWidth = Math.min(size * .57 * v.letters, width * (compact ? .31 : .2), 232) + size + (compact ? 13 : 18);
-      if (reading && (v.x - v.titleWidth * .5 < 4 || v.x + v.titleWidth * .5 > this.sceneManager.readingWidth - 4)) show = false;
-      if (show && !v.active) {
-        for (const prior of labels) {
-          if (Math.abs(v.x - prior.x) < .5 * (v.titleWidth + prior.titleWidth) + (dense ? 34 : 4) && Math.abs(v.baseline - prior.baseline) < (dense ? 38 : size * 1.8)) {
-            show = false; break;
-          }
-        }
-      }
-      if (show && dense && !v.active) {
-        for (const other of visible) {
-          if (other !== v && Math.abs(other.x - v.x) < 52 && Math.abs(other.y - v.baseline) < other.r + 5) {
-            show = false; break;
-          }
-        }
-      }
-      const named = show || v.active;
-      const shown = !this.directPick || named || this.drag?.button === v.button;
-      const btn = v.button;
-      if (v.shown !== shown) { v.shown = shown; btn.hidden = !shown; }
-      if (!shown) continue;
-      const nextTransform = `translate3d(${v.x.toFixed(2)}px, ${v.y.toFixed(2)}px, 0) translate(-50%,-50%)`;
-      if (v.lastTransform !== nextTransform) { v.lastTransform = nextTransform; btn.style.transform = nextTransform; }
-      const half = Math.round(v.hitRadius * 2) * .5;
-      if (v.halfSize !== half) { v.halfSize = half; btn.style.setProperty('--radius', half + 'px'); }
-      const nextZ = v.active ? 99999 : Math.max(0, 80000 - Math.round(v.z));
-      if (v.lastZ !== nextZ) { v.lastZ = nextZ; btn.style.zIndex = nextZ; }
-      if (named !== v.named) { v.label.hidden = !named; v.named = named; }
-      if (named) labels.push(v);
-    }
+    projectLabels(this, projection, width, height, field);
   }
 
   pickLight(e) {
     if (!this.directPick || e.target !== this.sceneManager.canvas) return null;
     let match = null, best = Infinity;
     const minR = e.pointerType === 'touch' ? 15 : 6;
+    const x = e.clientX, y = e.clientY;
+    if (this.labelBins.size > 0) {
+      const span = Math.max(this.maxHitRadius || 0, minR);
+      const start = Math.floor((x - span) / BIN_WIDTH);
+      const end = Math.floor((x + span) / BIN_WIDTH);
+      for (let col = start; col <= end; col++) {
+        for (let v = this.labelBins.get(col); v; v = v.nextInColumn) {
+          const r = Math.max(v.hitRadius, minR);
+          const dx = x - v.x, dy = y - v.y;
+          const d = dx * dx + dy * dy;
+          if (d <= r * r && d < best) { match = v.button; best = d; }
+        }
+      }
+      return match;
+    }
     for (const v of this.visible) {
       const r = Math.max(v.hitRadius, minR);
-      const d = (e.clientX - v.x) ** 2 + (e.clientY - v.y) ** 2;
+      const dx = x - v.x, dy = y - v.y;
+      const d = dx * dx + dy * dy;
       if (d <= r * r && d < best) { match = v.button; best = d; }
     }
     return match;

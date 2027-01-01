@@ -1,17 +1,13 @@
-// Shared hardware/viewport heuristic for mobile & low-power devices (e.g. entry-level Android GPUs).
-let cachedLite = null;
-
-export function isLowPower() {
-  if (cachedLite !== null) return cachedLite;
-  const coarse = Boolean(matchMedia?.('(pointer: coarse)').matches);
-  const small = Math.min(innerWidth || 1024, innerHeight || 768) <= 745;
-  const lowMemTouch = coarse && (navigator.deviceMemory || 8) <= 4;
-  cachedLite = Boolean(small || lowMemTouch);
-  return cachedLite;
-}
-
-export function applyPerfClass() {
-  document.body.classList.toggle('lite', isLowPower());
+// Keep the camera usable on tablets, shared-memory laptops and small screens.
+export function isLowPower(gl) {
+  if (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) <= 745 ||
+    (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 4) <= 8 ||
+    navigator.connection?.saveData) return true;
+  // Optional local hint. Never store or transmit the renderer string. Browsers
+  // can withhold it, so frame pacing also responds to real slow frames.
+  const info = gl?.getExtension('WEBGL_debug_renderer_info');
+  return !gl || Boolean(info && /Intel|Iris|Vega|Radeon(?:\(TM\))? (?:Graphics|\d{3}M\b)|SwiftShader|llvmpipe/i
+    .test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
 }
 
 // Keep CSS variables synced with visualViewport so the fullscreen mobile editor

@@ -25,7 +25,7 @@ function offlineShell() {
       const worker = readFileSync(new URL('./src/service-worker.js', import.meta.url), 'utf8');
       // Heavy streamed video, legacy 8K JPEG and optional Nebula skies stay outside initial precache.
       const files = [...Object.keys(bundle), ...STATIC_PUBLIC]
-        .filter(f => !/^assets\/(cirrus|milky-way-2k)/i.test(f))
+        .filter(f => !/^assets\/cirrus/i.test(f))
         .sort();
       const hash = createHash('sha256')
         .update(JSON.stringify(files))
@@ -45,7 +45,6 @@ function offlineShell() {
 export default defineConfig({
   base: './',
   plugins: [offlineShell()],
-  optimizeDeps: { include: ['markdown-it'] },
   server: {
     host: '0.0.0.0',
     port: 3000,

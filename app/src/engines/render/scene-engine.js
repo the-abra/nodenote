@@ -6,6 +6,7 @@ import { Starfield } from './starfield.js';
 import { Filaments } from './filament-shader.js';
 import { CanvasAtlas } from './canvas-fallback.js';
 import { placeExample } from '../../kernel/atlas.js';
+import { FrameBudget } from './frame-budget.js';
 import { isLowPower } from '../../kernel/perf.js';
 
 const origin = new Vec3();
@@ -26,27 +27,31 @@ export class Scene3DManager {
     this.animate = this.animate.bind(this);
     this.wake = this.wake.bind(this);
     this.clock = 0;
-    this.lastFrame = 0;
     this.frame = 0;
+    this.changedRadii = [];
     this.projection = new Mat4();
 
-    this.lite = isLowPower();
     const gl = this.canvas.getContext('webgl2', {
-      antialias: !this.lite,
-      alpha: false,
-      powerPreference: this.lite ? 'low-power' : 'default'
+      // All strokes and glows have analytic antialiasing. Nothing uses Z-testing.
+      antialias: false, depth: false, alpha: false, powerPreference: 'low-power'
     });
+    this.lite = isLowPower(gl);
+    document.body.classList.toggle('lite', this.lite);
+    this.budget = new FrameBudget(this.lite, !gl);
     if (gl) {
       this.gl = gl;
-      this.renderer = { info: { render: { calls: 0 } } };
-      gl.clearColor(3 / 255, 6 / 255, 11 / 255, 1);
-      this.sky = new SkyDome(gl, this.wake, this.lite);
-      this.stars = new Starfield(gl, this.lite);
-      this.cores = new NodeRenderer(gl, this.lite);
-      this.filaments = new Filaments(gl, this.lite);
-      this.canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
+      this.initGpu();
+      this.canvas.addEventListener('webglcontextlost', e => {
+        e.preventDefault();
+        this.lost = true;
+        this.stop();
+        for (const tex of Object.values(this.sky.maps)) tex.dispose();
+      });
       this.canvas.addEventListener('webglcontextrestored', () => {
         this.lost = false;
+        this.initGpu();
+        this.sky.select(this.prefs.sky);
+        this.resize(true);
         this.invalidate();
       });
     } else {
@@ -65,6 +70,7 @@ export class Scene3DManager {
       this.returnPose = null;
       this.wake();
     });
+    this.controls.addEventListener('input', this.wake);
     this.controls.addEventListener('change', () => {
       this.moving = true;
       this.request();
@@ -77,27 +83,36 @@ export class Scene3DManager {
     this.resize();
   }
 
-  resize() {
+  initGpu() {
+    const gl = this.gl;
+    this.renderer = { info: { render: { calls: 0 } } };
+    gl.clearColor(3 / 255, 6 / 255, 11 / 255, 1);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    this.sky = new SkyDome(gl, this.wake, this.lite);
+    this.stars = new Starfield(gl, this.lite);
+    this.cores = new NodeRenderer(gl, this.lite);
+    this.filaments = new Filaments(gl, this.lite);
+  }
+
+  resize(force = false) {
     // Skip expensive WebGL resize/focus while the fullscreen mobile editor is open (soft keyboard animation).
-    if (this.lite && this.nodeManager?.markdownModal?.activeNodeId && this.nodeManager.markdownModal.mode === 'edit') {
+    if (!force && innerWidth <= 745 && this.nodeManager?.markdownModal?.activeNodeId && this.nodeManager.markdownModal.mode === 'edit') {
       this.deferredResize = true;
       return;
     }
     this.deferredResize = false;
     const width = this.width = window.innerWidth;
     const height = this.height = window.innerHeight;
-    const maxDpr = this.lite ? 1 : 2;
-    const maxPx = this.lite ? 1100000 : 3700000;
-    const ratio = Math.min(devicePixelRatio || 1, maxDpr, Math.sqrt(maxPx / (width * height)));
+    const ratio = this.budget.ratio(width, height);
     this.camera.setViewOffset(width, height, 0, Math.round(height * .033), width, height);
     if (this.gl) {
-      this.canvas.width = Math.round(width * ratio);
-      this.canvas.height = Math.round(height * ratio);
+      this.sizeBuffer(ratio);
       this.canvas.style.width = width + 'px';
       this.canvas.style.height = height + 'px';
-      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       this.sky.uniforms.fieldWidth.value = frontWidth(this.camera.aspect);
-      this.stars.material.uniforms.ratio.value = ratio;
       this.cores.uniforms.viewport.value.set(width, height);
       this.filaments.uniforms.viewport.value.set(width, height);
     } else {
@@ -111,6 +126,15 @@ export class Scene3DManager {
       else if (inOverview) this.home(false);
       this.invalidate();
     }
+  }
+
+  sizeBuffer(ratio) {
+    const w = Math.max(1, Math.round(this.width * ratio));
+    const h = Math.max(1, Math.round(this.height * ratio));
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
+    this.stars.material.uniforms.ratio.value = ratio;
+    this.gl.viewport(0, 0, w, h);
   }
 
   measureHome() {
@@ -222,6 +246,7 @@ export class Scene3DManager {
   }
 
   wake() {
+    this.budget.wake();
     this.moving = true;
     this.request();
   }
@@ -234,27 +259,26 @@ export class Scene3DManager {
   stop() {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.lastFrame = 0;
+    this.budget.last = this.budget.next = 0;
   }
 
   animate(now) {
     this.frame = 0;
     if (!this.nodeManager || document.hidden || this.lost) return;
-    const delta = now - this.lastFrame;
+    const budget = this.budget;
+    const delta = budget.last ? now - budget.last : 1000 / 60;
     const nm = this.nodeManager;
     const motion = this.prefs.motion;
     this.controls.autoRotate = this.prefs.spin && motion && !this.flight && !nm.hoverId && !nm.markdownModal?.activeNodeId && !nm.drag;
     const active = this.moving || this.dirty || this.flight || nm.arrangement || nm.growing.size || this.controls.autoRotate;
-    const idle = !this.lite && motion && nm.nodes.size > 0;
-    const interval = this.fallback ? 48 : this.lite ? 60 : nm.nodes.size > 160 ? 30 : 15;
-    if (!active && (!idle || delta < interval)) {
-      if (idle) this.request();
-      return;
-    }
-
+    const ambient = motion && !nm.markdownModal?.activeNodeId && nm.nodes.size && (!this.prefs.pauseIdle || now < budget.restAt);
+    if (!active && !ambient) return this.stop();
+    const interval = budget.interval(active, this.controls.autoRotate, nm.nodes.size);
+    if (!budget.due(now, interval)) return this.request();
+    if (active && budget.sample(delta, interval)) this.sizeBuffer(budget.ratio(this.width, this.height));
     const dt = Math.min(.1, delta * .001);
     if (motion) this.clock += dt;
-    this.lastFrame = now;
+    budget.last = now;
     if (this.flight) {
       const f = this.flight;
       const t = motion ? Math.min(1, Math.max(0, (now - f.start) / f.duration)) : 1;
@@ -277,12 +301,16 @@ export class Scene3DManager {
         this.filaments?.sync(nm.nodes, nm.constellationManager.connections, this.prefs.links);
         this.dirty = false;
       }
-      if (rebuild || nm.growing.size) {
+      this.changedRadii.length = 0;
+      if (rebuild) {
         nm.advanceGrowth(now);
         this.cores?.sync(nm.nodes);
+      } else if (nm.growing.size) {
+        nm.advanceGrowth(now, this.changedRadii);
+        this.cores?.syncRadii(this.changedRadii);
       }
-      nm.project(this.projection, this.width, this.height, field);
       this.minimap?.renderRadar(rebuild);
+      nm.project(this.projection, this.width, this.height, field);
       const pct = Math.round(this.homeDistance / this.controls.getDistance() * 100);
       if (pct !== this.zoom) {
         this.zoomLabel.textContent = pct + '%';
@@ -294,17 +322,18 @@ export class Scene3DManager {
       this.stars.material.uniforms.time.value = this.clock;
       this.cores.uniforms.time.value = this.clock;
       this.filaments.uniforms.time.value = this.clock;
-      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
       let calls = 0;
       calls += this.sky.draw(this.gl, this.camera);
-      calls += this.stars.draw(this.gl, this.camera, this.clock, this.stars.material.uniforms.ratio.value);
-      calls += this.filaments.draw(this.gl, this.camera, this.clock, this.width, this.height);
+      this.gl.enable(this.gl.BLEND);
+      calls += this.stars.draw(this.gl, this.projection, this.camera.position, this.clock, this.stars.material.uniforms.ratio.value, this.prefs.sky === 'milky');
+      calls += this.filaments.draw(this.gl, this.projection, this.clock, this.width, this.height);
       calls += this.cores.draw(this.gl, this.camera, this.clock, this.width, this.height);
       this.renderer.info.render.calls = calls;
     } else {
       this.fallback.draw(this);
     }
-    if (this.moving || this.flight || nm.arrangement || nm.growing.size || idle || this.controls.autoRotate) this.request();
+    if (this.moving || this.flight || nm.arrangement || nm.growing.size || ambient || this.controls.autoRotate) this.request();
+    else this.stop();
   }
 }

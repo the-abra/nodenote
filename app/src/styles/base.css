@@ -1,6 +1,7 @@
 @import './chrome.css';
 @import './panels.css';
 @import './editor.css';
+@import './note-audio.css';
 
 @font-face{font-family:Manrope;src:url('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2') format('woff2');font-weight:200 800;font-display:swap}
 @font-face{font-family:Manrope;src:url('@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2') format('woff2');font-weight:200 800;font-display:swap;unicode-range:U+0100-0130,U+0132-024F,U+1E00-1EFF}
@@ -61,7 +62,7 @@ kbd { font: 400 11px/1.5 var(--mono); color:#c4c4cd; border:1px solid var(--line
 }
 #canvas-container { isolation:isolate; overflow:hidden; background:#03060b; cursor:grab; }
 #webgl-container canvas:active { cursor:grabbing; }
-#css3d-container { pointer-events:none; }
+#css3d-container { pointer-events:none; contain:layout style; }
 #canvas-container::after {
   content:''; position:absolute; inset:0;
   background:linear-gradient(180deg, rgba(2,5,12,.57), transparent 21% 77%, rgba(2,5,12,.62));
@@ -70,7 +71,7 @@ kbd { font: 400 11px/1.5 var(--mono); color:#c4c4cd; border:1px solid var(--line
 
 .node-wrapper {
   position:absolute; left:0; top:0; width:calc(2 * var(--radius)); height:calc(2 * var(--radius));
-  pointer-events:auto; touch-action:none; border-radius:50%; -webkit-touch-callout:none;
+  pointer-events:auto; touch-action:none; border-radius:50%; -webkit-touch-callout:none; contain:layout style;
 }
 .node-wrapper:focus-visible { outline-color:var(--node-color); outline-offset:6px; }
 .node-wrapper.dragging { cursor:grabbing; }
